@@ -1,0 +1,270 @@
+---
+title: 'Costs API: usage blocks, daily history, and pricing'
+description: 'Query the active 5-hour token usage block, daily and monthly cost breakdowns, and the live model pricing table used to compute costs.'
+---
+
+ccxray computes cost data by scanning `~/.claude/` JSONL files in a background worker process so the main proxy is never blocked. The cost API surfaces that data through four endpoints: the current 5-hour rolling window, daily totals, monthly summaries, and the pricing table used for all calculations.
+
+<Note>Cost data is computed asynchronously. All three aggregation endpoints return `202 {"loading": true}` while the background worker is still processing. Poll with a short delay and retry until you receive a `200` response.</Note>
+
+---
+
+## GET /_api/costs/current-block
+
+Returns the active 5-hour usage block. If no block is currently active, returns the most recently completed block instead. Returns `202` while the cost worker is still loading.
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/costs/current-block
+```
+
+```json Active block response
+{
+  "active": true,
+  "startTime": "2024-04-21T08:00:00.000Z",
+  "endTime": "2024-04-21T13:00:00.000Z",
+  "totalTokens": 84200,
+  "tokenLimit": 220000,
+  "percentUsed": 38.3,
+  "costUSD": 1.24,
+  "models": {
+    "claude-opus-4-5": { "tokens": 72000, "cost": 1.08 },
+    "claude-haiku-4-5": { "tokens": 12200, "cost": 0.16 }
+  },
+  "burnRate": 16840,
+  "projection": 168400,
+  "minutesRemaining": 212,
+  "minutesElapsed": 88,
+  "timePct": 29.3,
+  "source": "jsonl"
+}
+```
+
+```json Inactive block response
+{
+  "active": false,
+  "lastBlock": {
+    "startTime": "2024-04-21T03:00:00.000Z",
+    "endTime": "2024-04-21T08:00:00.000Z",
+    "totalTokens": 195000,
+    "costUSD": 3.10,
+    "models": { "claude-opus-4-5": { "tokens": 195000, "cost": 3.10 } },
+    "minutesAgo": 47
+  }
+}
+```
+
+```json Loading response (202)
+{ "loading": true }
+```
+
+</CodeGroup>
+
+### Response fields — active block
+
+<ResponseField name="active" type="boolean" required>
+  `true` when a block is currently in progress.
+</ResponseField>
+
+<ResponseField name="startTime" type="string">
+  ISO 8601 start of the current 5-hour window.
+</ResponseField>
+
+<ResponseField name="endTime" type="string">
+  ISO 8601 end of the current window, or the rate-limit reset time if live rate-limit headers are available.
+</ResponseField>
+
+<ResponseField name="totalTokens" type="number">
+  Tokens consumed so far in this block. Uses live rate-limit headers when available, otherwise computed from JSONL data.
+</ResponseField>
+
+<ResponseField name="tokenLimit" type="number">
+  Effective token limit for this window. Sourced from live `anthropic-ratelimit-tokens-limit` headers when present; falls back to the plan config value.
+</ResponseField>
+
+<ResponseField name="percentUsed" type="number">
+  `(totalTokens / tokenLimit) * 100`, rounded to one decimal place.
+</ResponseField>
+
+<ResponseField name="costUSD" type="number">
+  Cumulative cost in USD for this block, rounded to two decimal places.
+</ResponseField>
+
+<ResponseField name="models" type="object">
+  Per-model breakdown of tokens and cost within this block.
+</ResponseField>
+
+<ResponseField name="burnRate" type="number | null">
+  Tokens consumed per hour based on elapsed time, or `null` if not enough data.
+</ResponseField>
+
+<ResponseField name="projection" type="number | null">
+  Projected total tokens by end of window at the current burn rate, or `null`.
+</ResponseField>
+
+<ResponseField name="minutesRemaining" type="number">
+  Minutes until the window resets.
+</ResponseField>
+
+<ResponseField name="minutesElapsed" type="number">
+  Minutes since the window started.
+</ResponseField>
+
+<ResponseField name="timePct" type="number">
+  Percentage of the window's time that has elapsed.
+</ResponseField>
+
+<ResponseField name="source" type="string">
+  `"live"` when token counts come from real-time rate-limit response headers; `"jsonl"` when computed from JSONL file data.
+</ResponseField>
+
+### Response fields — inactive block
+
+<ResponseField name="active" type="boolean" required>
+  `false` when no block is active.
+</ResponseField>
+
+<ResponseField name="lastBlock" type="object">
+  Summary of the most recently completed block.
+
+  <Expandable title="lastBlock properties">
+    <ResponseField name="startTime" type="string">ISO 8601 start time.</ResponseField>
+    <ResponseField name="endTime" type="string">ISO 8601 end time.</ResponseField>
+    <ResponseField name="totalTokens" type="number">Total tokens consumed.</ResponseField>
+    <ResponseField name="costUSD" type="number">Total cost in USD.</ResponseField>
+    <ResponseField name="models" type="object">Per-model breakdown.</ResponseField>
+    <ResponseField name="minutesAgo" type="number">How many minutes ago the block ended.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## GET /_api/costs/daily
+
+Returns an array of daily cost records aggregated from `~/.claude/` JSONL files. Returns `202` while loading.
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/costs/daily
+```
+
+```json Response
+[
+  {
+    "date": "2024-04-21",
+    "totalTokens": 284000,
+    "costUSD": 4.12,
+    "models": {
+      "claude-opus-4-5": { "tokens": 240000, "cost": 3.60 },
+      "claude-haiku-4-5": { "tokens": 44000, "cost": 0.52 }
+    }
+  },
+  {
+    "date": "2024-04-20",
+    "totalTokens": 510000,
+    "costUSD": 7.88,
+    "models": { "claude-opus-4-5": { "tokens": 510000, "cost": 7.88 } }
+  }
+]
+```
+
+</CodeGroup>
+
+The response is a direct JSON array. Each element represents one calendar day sorted newest-first.
+
+---
+
+## GET /_api/costs/monthly
+
+Returns a monthly cost summary and highlights the current month. Returns `202` while loading.
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/costs/monthly
+```
+
+```json Response
+{
+  "monthly": [
+    {
+      "month": "2024-04",
+      "totalTokens": 4820000,
+      "costUSD": 68.40,
+      "models": { "claude-opus-4-5": { "tokens": 4200000, "cost": 63.00 } }
+    },
+    {
+      "month": "2024-03",
+      "totalTokens": 3100000,
+      "costUSD": 42.10,
+      "models": {}
+    }
+  ],
+  "currentMonth": {
+    "month": "2024-04",
+    "totalTokens": 4820000,
+    "costUSD": 68.40,
+    "models": { "claude-opus-4-5": { "tokens": 4200000, "cost": 63.00 } }
+  }
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="monthly" type="object[]" required>
+  Array of monthly cost records. If no data exists for a month, it will not appear in this array.
+</ResponseField>
+
+<ResponseField name="currentMonth" type="object" required>
+  The record for the current calendar month. If no usage has been recorded yet this month, returns a zero-valued object with `totalTokens: 0` and `costUSD: 0`.
+</ResponseField>
+
+---
+
+## GET /_api/pricing
+
+Returns the current model pricing table used by ccxray to calculate costs. Prices are fetched from LiteLLM and cached for 24 hours, with built-in fallback rates for known Claude models.
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/pricing
+```
+
+```json Response
+{
+  "claude-opus-4-5": {
+    "input_cost_per_mtok": 15.0,
+    "output_cost_per_mtok": 75.0,
+    "cache_read_cost_per_mtok": 1.5,
+    "cache_creation_cost_per_mtok": 18.75
+  },
+  "claude-haiku-4-5": {
+    "input_cost_per_mtok": 0.8,
+    "output_cost_per_mtok": 4.0,
+    "cache_read_cost_per_mtok": 0.08,
+    "cache_creation_cost_per_mtok": 1.0
+  }
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+The response is a map from model name to a pricing object. All costs are in USD per million tokens.
+
+<ResponseField name="[modelName]" type="object">
+  Pricing for a single model.
+
+  <Expandable title="pricing properties">
+    <ResponseField name="input_cost_per_mtok" type="number">Cost per million input tokens.</ResponseField>
+    <ResponseField name="output_cost_per_mtok" type="number">Cost per million output tokens.</ResponseField>
+    <ResponseField name="cache_read_cost_per_mtok" type="number">Cost per million cache-read tokens.</ResponseField>
+    <ResponseField name="cache_creation_cost_per_mtok" type="number">Cost per million cache-creation tokens.</ResponseField>
+  </Expandable>
+</ResponseField>

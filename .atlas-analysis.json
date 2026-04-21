@@ -1,0 +1,104 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "ccxray",
+  "projectDescription": "A zero-config CLI tool that acts as a transparent HTTP proxy between Claude Code and the Anthropic API, with a real-time dashboard to inspect agent sessions, costs, and system prompts.",
+  "theme": "luma",
+  "primaryColor": "#848c8e",
+  "lightColor": "#11161e",
+  "darkColor": "#cfd0d2",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "how-it-works"
+            ]
+          },
+          {
+            "group": "Dashboard",
+            "pages": [
+              "dashboard/timeline",
+              "dashboard/usage-cost",
+              "dashboard/system-prompts",
+              "dashboard/intercept",
+              "dashboard/keyboard-navigation"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/cli-flags",
+              "configuration/environment-variables",
+              "configuration/multi-project",
+              "configuration/corporate-proxy"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/docker",
+              "deployment/storage-backends"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "REST API",
+            "pages": [
+              "api/overview",
+              "api/entries",
+              "api/system-prompts",
+              "api/intercept",
+              "api/costs",
+              "api/settings"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Zero-config transparent HTTP proxy between Claude Code and Anthropic API",
+    "Real-time Miller-column dashboard with timeline, cost, and system prompt views",
+    "Multi-project hub mode — multiple terminals share one dashboard automatically",
+    "Request intercept: pause, edit, approve, or reject API calls from the dashboard",
+    "System prompt version tracking with unified diff viewer across 12 agent types",
+    "Auto-detected subscription plan (Pro/Max 5x/Max 20x) with token quota panel",
+    "Credential scanning in responses with inline warning badges",
+    "Taint markers on tool calls showing network, local:sensitive, and local sources",
+    "Keyboard-first navigation with context-sensitive hint bar",
+    "Cache TTL countdown with browser notifications on expiry",
+    "Corporate proxy support via HTTPS CONNECT tunnel",
+    "Storage adapters: local filesystem and S3/R2"
+  ],
+  "publicApiSurface": [
+    "CLI: ccxray [--port <n>] [--no-browser]",
+    "CLI: ccxray claude [<claude-args>...]",
+    "CLI: ccxray status",
+    "GET /_api/entries",
+    "GET /_api/entry/:id",
+    "GET /_api/tokens/:id",
+    "GET /_api/settings",
+    "POST /_api/settings",
+    "GET /_api/sysprompt/versions[?agent=<key>]",
+    "GET /_api/sysprompt/diff?a=<hash>&b=<hash>&agent=<key>",
+    "POST /_api/intercept/toggle",
+    "POST /_api/intercept/:reqId/approve",
+    "POST /_api/intercept/:reqId/reject",
+    "POST /_api/intercept/timeout",
+    "GET /_api/costs/current-block",
+    "GET /_api/costs/daily",
+    "GET /_api/costs/monthly",
+    "GET /_api/pricing",
+    "GET /_api/hub/status",
+    "GET /events (SSE stream)"
+  ]
+}

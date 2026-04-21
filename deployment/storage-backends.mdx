@@ -1,0 +1,138 @@
+---
+title: "Configure local filesystem or S3/R2 storage backends"
+description: "Choose where ccxray persists request and response logs: local filesystem by default, or any S3-compatible store such as Cloudflare R2."
+---
+
+ccxray writes every proxied request and response to a storage backend. Two backends are available: `local` (the default) writes JSON files to your filesystem, and `s3` streams them to any S3-compatible object store — including Cloudflare R2, MinIO, or AWS S3. The backend is selected by the `STORAGE_BACKEND` environment variable. Switching backends requires no code changes; the rest of ccxray is unaware of which one is active.
+
+## Log file format
+
+Regardless of backend, ccxray uses a consistent naming scheme for log artifacts:
+
+| File | Contents |
+|---|---|
+| `{timestamp}_req.json` | Stripped request body (system/tools replaced by hashes) |
+| `{timestamp}_res.json` | Full response body or SSE stream capture |
+| `shared/sys_{sysHash}.json` | Deduplicated system prompt (content-addressed) |
+| `shared/tools_{toolsHash}.json` | Deduplicated tools array (content-addressed) |
+| `index.ndjson` | Lightweight per-entry metadata index (one line per request) |
+
+The `shared/` directory stores system prompts and tools arrays exactly once, keyed by a content hash. Each request log file then stores only the hash, keeping per-entry files small even when system prompts exceed 100 KB.
+
+On startup, ccxray reads `index.ndjson` to restore the last `RESTORE_DAYS` days of entries into memory (default: 3 days), then lazy-loads the full request/response JSON from disk only when the dashboard requests a specific entry.
+
+## Local filesystem (default)
+
+The local backend is enabled by default and requires no configuration. Logs are written to `~/.ccxray/logs/`.
+
+```
+~/.ccxray/
+└── logs/
+    ├── index.ndjson
+    ├── 2025-03-17T12-00-00-000_req.json
+    ├── 2025-03-17T12-00-00-000_res.json
+    └── shared/
+        ├── sys_a1b2c3d4e5f6.json
+        └── tools_9f8e7d6c5b4a.json
+```
+
+To change the base directory, set `CCXRAY_HOME`:
+
+```bash
+CCXRAY_HOME=/data/ccxray ccxray
+```
+
+You can also override the logs subdirectory directly with `LOGS_DIR`, which bypasses `CCXRAY_HOME`:
+
+```bash
+LOGS_DIR=/data/my-logs ccxray
+```
+
+<Note>
+  **Log migration:** If you used ccxray v1.0, logs were written to `./logs/` relative to the package directory. On first run after upgrading, ccxray automatically moves all files from the old location to `~/.ccxray/logs/`. No manual steps are needed.
+</Note>
+
+## S3 / R2 backend
+
+The S3 backend stores logs in any S3-compatible object store. It is activated by setting `STORAGE_BACKEND=s3` along with at minimum `S3_BUCKET`. The SDK is lazy-loaded, so `@aws-sdk/client-s3` must be installed as a dependency.
+
+### Configuration variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `STORAGE_BACKEND` | `local` | Set to `s3` to enable this backend |
+| `S3_BUCKET` | _(required)_ | Name of the target bucket |
+| `S3_REGION` | `auto` | AWS region, or `auto` for Cloudflare R2 |
+| `S3_ENDPOINT` | _(unset)_ | Custom endpoint URL for R2, MinIO, or other S3-compatible stores |
+| `S3_PREFIX` | `logs/` | Key prefix prepended to all objects written into the bucket |
+
+AWS credentials are picked up from the standard SDK credential chain — environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), `~/.aws/credentials`, or an instance profile.
+
+### Cloudflare R2 example
+
+R2 is S3-compatible but requires a custom endpoint and the `auto` region:
+
+```bash
+export STORAGE_BACKEND=s3
+export S3_BUCKET=my-ccxray-logs
+export S3_REGION=auto
+export S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+export AWS_ACCESS_KEY_ID=<r2-access-key-id>
+export AWS_SECRET_ACCESS_KEY=<r2-secret-access-key>
+
+ccxray
+```
+
+### AWS S3 example
+
+```bash
+export STORAGE_BACKEND=s3
+export S3_BUCKET=my-ccxray-logs
+export S3_REGION=us-east-1
+export AWS_ACCESS_KEY_ID=<key-id>
+export AWS_SECRET_ACCESS_KEY=<secret>
+
+ccxray
+```
+
+On startup, ccxray calls `HeadBucket` to verify credentials and bucket access. If authentication fails, it will exit with an error before accepting any proxy traffic.
+
+## Comparing the two backends
+
+<Tabs>
+  <Tab title="Local">
+    **Best for:** single-machine usage, development, and offline environments.
+
+    - Zero configuration required
+    - Full filesystem structure: `index.ndjson`, per-entry JSON files, `shared/` directory
+    - Logs survive restarts as long as the host filesystem is intact
+    - Restore on startup reads `index.ndjson` directly (single file read for all metadata)
+    - Use a volume mount when running in Docker to persist across container restarts
+  </Tab>
+  <Tab title="S3 / R2">
+    **Best for:** shared team deployments, Docker/cloud environments, or long-term log retention.
+
+    - Requires `STORAGE_BACKEND=s3`, `S3_BUCKET`, and AWS credentials
+    - All objects are written with key prefix `S3_PREFIX` (default: `logs/`)
+    - No `index.ndjson` append — each entry is a discrete `PutObject` call
+    - `list()` uses paginated `ListObjectsV2` to enumerate all log keys
+    - `stat()` uses `HeadObject` to get last-modified timestamps
+    - Shared content-addressed files (`sys_*.json`, `tools_*.json`) are stored as regular objects under the same prefix
+    - The `@aws-sdk/client-s3` package must be present in `node_modules`
+  </Tab>
+</Tabs>
+
+## Startup log restoration
+
+On every startup, ccxray reads the index and rehydrates the last `RESTORE_DAYS` days of entries into memory. Full request/response bodies are not loaded at startup — they are lazy-loaded from storage when a dashboard user opens a specific entry.
+
+```bash
+RESTORE_DAYS=7 ccxray    # Restore the last 7 days instead of 3
+RESTORE_DAYS=0 ccxray    # Restore all entries (no date cutoff)
+```
+
+<Warning>
+  Setting `RESTORE_DAYS=0` loads the entire index into memory. For large log stores this may increase startup time and memory usage significantly.
+</Warning>
+
+The number of entries kept in memory after restore is capped by `CCXRAY_MAX_ENTRIES` (default: 5000). Entries beyond the cap are evicted from memory, but remain on disk and can still be accessed if the backend supports it.

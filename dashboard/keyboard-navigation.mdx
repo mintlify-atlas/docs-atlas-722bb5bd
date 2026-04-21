@@ -1,0 +1,151 @@
+---
+title: "Keyboard navigation, shortcuts, and hint bar guide"
+description: "Drive the entire ccxray dashboard with your keyboard via the context-sensitive hint bar, arrow keys, Enter, Escape, and numeric tab switching."
+---
+
+Every screen in the ccxray dashboard supports full keyboard navigation. A context-sensitive hint bar at the bottom of the page shows exactly which keys are valid at the current position — the bar updates live as you move between columns, sessions, turns, and diff hunks. Press `?` at any time to open the full cheatsheet overlay.
+
+## Hint bar
+
+The hint bar renders two rows at the bottom of the screen. The first row always shows the most important shortcuts for the current context. The second row (when in focused timeline mode) lists step-type jump shortcuts, and can be collapsed or expanded with the `∧` / `∨` toggle button on the right.
+
+Example hint bars for each context:
+
+```
+↑↓ select  →  open  1 Dashboard  2 Usage  3 Sys Prompt
+```
+```
+↑↓ select  ←  back  →  sections  Enter focus  1 Dashboard  2 Usage  3 Sys Prompt
+```
+```
+↑↓ steps  /  filter  Esc/←  exit  more ∨
+e next error  E prev error  t thinking  h human  ]  text
+```
+
+Disabled shortcuts (for example, `→` when no project is selected) are rendered in a dimmed style so you can see what would become available by completing the previous step.
+
+## Navigation flow
+
+The main dashboard uses a five-column Miller layout. Focus moves from left to right as you drill down, and from right to left when you go back:
+
+```
+Projects → Sessions → Turns → Sections → Detail (focused mode)
+```
+
+### Projects column
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Select the previous/next project |
+| `→` | Move focus to the Sessions column |
+
+### Sessions column
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Select the previous/next session |
+| `←` | Move focus back to the Projects column |
+| `→` | Move focus to the Turns column |
+
+### Turns column
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Select the previous/next turn |
+| `←` | Move focus back to the Sessions column |
+| `→` | Move focus to the Sections column |
+| `Enter` | Enter focused mode (expand detail to full width) |
+
+### Sections column
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Select the previous/next section |
+| `←` | Move focus back to the Turns column |
+| `Enter` or `→` | Enter focused mode on the selected section |
+
+### Focused mode (timeline detail)
+
+Pressing `Enter` or `→` while on the Sections column enters focused mode. The left columns are hidden and the detail panel fills the screen.
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Navigate between top-level steps in the timeline |
+| `Esc` or `←` | Exit focused mode and return to Sections column |
+| `/` | Open the step filter bar |
+| `e` | Jump to next error step |
+| `E` | Jump to previous error step |
+| `t` | Jump to next thinking block |
+| `h` | Jump to next human message |
+| `]` | Jump to next text block |
+
+When the step filter bar is open, `Escape` closes it and clears the query.
+
+## Tab switching
+
+Switch between the three main views from anywhere in the dashboard:
+
+| Key | Tab |
+|---|---|
+| `1` | Dashboard (timeline) |
+| `2` | Usage & Cost |
+| `3` | System Prompt |
+
+## Keyboard cheatsheet
+
+Press `?` to open the full cheatsheet overlay. Press `?` or `Escape` again to close it. All other keypresses are swallowed while the overlay is open.
+
+## Auto-select on page load
+
+When the dashboard loads and restores session data from `/_api/entries`, it automatically selects the most relevant project and session using this priority order:
+
+<Steps>
+  <Step title="Select the first project">
+    The project list is sorted by: pinned first, then streaming status, then most recent activity. The top project is selected automatically.
+  </Step>
+  <Step title="Check for a streaming session">
+    If any session in the project is actively streaming, it is selected and focus advances to the Turns column at the latest turn.
+  </Step>
+  <Step title="Check for a single session">
+    If there is exactly one visible session (under the current Active+Idle filter), it is selected and focus advances to Turns.
+  </Step>
+  <Step title="Multiple sessions — stop at Sessions column">
+    If there are multiple sessions, focus stops at Sessions so you can choose.
+  </Step>
+  <Step title="No sessions — stay at Projects">
+    If the project has no visible sessions, focus stays at Projects.
+  </Step>
+</Steps>
+
+This means opening the dashboard after a fresh `ccxray claude` session lands you directly on the latest turn of the active session — no clicks required.
+
+## System Prompt panel keyboard shortcuts
+
+The System Prompt panel has its own independent keyboard handler active when the panel is open:
+
+| Key | Action |
+|---|---|
+| `←` | Move focus to the Agents column |
+| `→` | Move focus to the Versions column |
+| `↑` / `↓` | Select previous/next agent or version |
+| `Space` | Toggle between Content and Diff mode |
+| `j` | Scroll to next diff hunk |
+| `k` | Scroll to previous diff hunk |
+
+The status bar at the bottom of the System Prompt panel updates live to reflect the current column focus and mode, for example:
+
+```
+↑↓ agent   →: versions   Space: DIFF
+←: agents   ↑↓ version   Space: CONTENT  j/k: hunk 2/7
+```
+
+## Timeline step filter
+
+Press `/` while viewing the timeline (in either regular or focused mode) to open the step filter bar. The filter supports two predicates:
+
+| Filter | Example | Matches |
+|---|---|---|
+| `tool:NAME` | `tool:Bash` | Steps whose tool name contains the string |
+| `status:fail` | `status:fail` | Steps that have an error status |
+
+Predicates can be combined: `tool:Write status:fail` shows only Write tool calls that returned an error. The filter count badge shows how many steps are visible out of the total. Press `Escape` to close the filter and restore all steps.

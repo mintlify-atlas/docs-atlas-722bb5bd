@@ -1,0 +1,113 @@
+---
+title: "Request intercept: pause, edit, and forward API calls"
+description: "Pause outgoing Anthropic API calls, inspect the full request body, optionally edit messages or tools, then approve or reject from the dashboard."
+---
+
+Intercept mode lets you pause any API call that Claude Code is about to send to Anthropic. The request is held in memory, displayed in the dashboard with the full message list, system prompt, tools, and model, and you can approve it as-is, modify any part of the body, or reject it outright before it reaches Anthropic's servers.
+
+## Enabling intercept
+
+Intercept is session-scoped. To arm it for a session, click the status dot on the session card in the Sessions column. Armed sessions show the dot with a distinct orange ring. Clicking the dot again disarms intercept for that session.
+
+<Steps>
+  <Step title="Locate the session card">
+    In the Sessions column, find the session you want to intercept. The status dot sits on the far left of the card.
+  </Step>
+  <Step title="Click the status dot">
+    Click the dot on an active (streaming or idle) session. The dot changes appearance to indicate intercept is armed. The topbar also shows a small armed indicator.
+  </Step>
+  <Step title="Wait for the next request">
+    When Claude Code sends its next API call for that session, it is paused before being forwarded to Anthropic. The detail panel switches to the intercept overlay automatically, and a **HELD** badge appears on the session card.
+  </Step>
+  <Step title="Review, optionally edit, then act">
+    Approve, edit then approve, or reject the held request using the action buttons at the bottom of the overlay.
+  </Step>
+</Steps>
+
+The intercept toggle API is:
+
+```
+POST /_api/intercept/toggle
+Body: { "sessionId": "<full-session-uuid>" }
+```
+
+## The intercept overlay
+
+When a request is held, the detail panel renders a full-screen overlay with five tabs:
+
+| Tab | Contents |
+|---|---|
+| **Messages** | All messages in the request, newest first. Click any message to expand it and edit the content inline. |
+| **System** | The full system prompt as an editable textarea. |
+| **Tools** | Checkboxes for each tool. Uncheck a tool to remove it from the forwarded request. |
+| **Model** | A dropdown to switch the model before forwarding. |
+| **Raw JSON** | The complete request body as an editable textarea. Valid JSON edits are applied immediately. |
+
+The overlay header shows the session identifier (title or short hash) and the model name. A summary line below the tabs shows message count, tool count, and a rough token estimate.
+
+## Actions
+
+Three buttons appear at the bottom of the overlay:
+
+<CardGroup cols={2}>
+  <Card title="Approve & Send">
+    Forwards the request to Anthropic exactly as shown (or with any edits you made). The proxy proceeds normally: the response is streamed back to Claude Code, logged, and broadcast to the dashboard.
+  </Card>
+  <Card title="Reject">
+    Drops the request and returns an error to Claude Code immediately. Claude Code receives HTTP 499 and the session may stall or retry depending on its error handling.
+  </Card>
+</CardGroup>
+
+<Warning>
+Rejected requests return **HTTP 499** with body `{"error":"request_rejected","message":"Request rejected by dashboard"}`. Claude Code treats this as an unexpected error. Use rejection sparingly — it interrupts the agent's current task.
+</Warning>
+
+## Auto-timeout
+
+Held requests do not wait forever. The default timeout is **120 seconds**. A countdown bar at the bottom of the overlay drains from green → yellow → red as time runs out. If the countdown reaches zero, the request is automatically approved as-is and forwarded to Anthropic.
+
+The timeout is configurable via a POST request:
+
+```
+POST /_api/intercept/timeout
+Body: { "timeout": 90 }
+```
+
+The accepted range is **30 to 180 seconds**. The new value is broadcast to all connected dashboard clients via SSE so the countdown bar updates immediately. The setting persists for the lifetime of the hub process.
+
+## Request lifecycle
+
+The full flow for an intercepted request:
+
+```
+Claude Code → ccxray receives request
+               ↓
+           [intercept check: is this session armed?]
+               ↓ YES
+           Hold request in memory (pendingRequests Map)
+           Broadcast pending_request via SSE → dashboard shows overlay
+               ↓
+           [User action within timeout]
+               ├── Approve → clear timer → forward to Anthropic → log → SSE broadcast
+               ├── Edit + Approve → apply body edits → forward to Anthropic → log
+               └── Reject → clear timer → send HTTP 499 to Claude Code
+```
+
+The relevant API endpoints:
+
+```
+POST /_api/intercept/toggle              # Arm/disarm for a session
+POST /_api/intercept/:reqId/approve      # Forward (optionally with edited body)
+POST /_api/intercept/:reqId/reject       # Return 499 to Claude Code
+POST /_api/intercept/timeout             # Set timeout (30–180s)
+```
+
+## Session scope and limitations
+
+Intercept applies only to turns that include a full API call (messages + system prompt). Pure `tool_use` continuations that do not go through the proxy are not intercepted.
+
+Intercept state is stored in memory on the hub. Restarting the hub clears all armed sessions.
+
+<Tip>
+To resume watching the dashboard detail panel after closing an intercept overlay without taking action (e.g. after a timeout), click any turn in the Turns column to re-render the detail panel.
+</Tip>

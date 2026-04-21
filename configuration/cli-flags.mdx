@@ -1,0 +1,97 @@
+---
+title: "ccxray CLI reference: commands, flags, and examples"
+description: "Complete reference for ccxray commands and flags, including proxy-only mode, Claude Code integration, status reporting, and port customization."
+---
+
+ccxray exposes a small set of commands and flags that cover the most common workflows — running alongside Claude Code, starting a standalone proxy, checking hub status, and customizing the port. All arguments are parsed at startup; there is no config file.
+
+## Commands
+
+### `ccxray claude [<args>...]`
+
+Starts the proxy and immediately spawns Claude Code, forwarding all arguments to it. This is the recommended way to use ccxray because it handles session tracking, hub mode, and browser launch automatically.
+
+```bash
+npx ccxray claude
+ccxray claude --continue
+ccxray claude --resume abc123
+ccxray --port 8080 claude
+```
+
+Every argument after `claude` passes through unchanged to the `claude` binary. Use `--continue`, `--resume`, `--model`, or any other Claude Code flag as you normally would.
+
+<Note>
+  Claude Code must be installed separately. If the `claude` binary is not found on your `PATH`, ccxray will print an error with the install command.
+</Note>
+
+### `ccxray`
+
+Starts the proxy and dashboard without spawning Claude Code. Use this when you want to point an existing Claude Code session at a running ccxray proxy, or when you are integrating ccxray into a custom workflow.
+
+```bash
+ccxray
+# Then in Claude Code or another client:
+ANTHROPIC_BASE_URL=http://localhost:5577 claude
+```
+
+### `ccxray status`
+
+Queries the running hub and prints its port, PID, uptime, version, and all connected clients.
+
+```bash
+ccxray status
+```
+
+Example output:
+
+```
+Hub: http://localhost:5577 (pid 12345, uptime 3600s, v1.6.0)
+Connected clients (2):
+  [1] pid 23456 — ~/dev/project-a
+  [2] pid 34567 — ~/dev/project-b
+```
+
+If no hub is running, the command prints `No hub running.` and exits with code 0. If the lockfile points to a dead process, ccxray cleans it up and exits with code 1.
+
+## Flags
+
+### `--port <number>`
+
+Sets the port for the proxy and dashboard. Accepts any valid port number between 1 and 65535.
+
+```bash
+ccxray --port 8080 claude
+ccxray --port 9000
+```
+
+Using `--port` opts out of hub mode entirely. The instance runs as an independent server and does not connect to or fork a shared hub. Multiple `ccxray` processes on different ports operate completely independently.
+
+<Info>
+  The default port is `5577`, controlled by the `PROXY_PORT` environment variable. `--port` takes precedence over `PROXY_PORT`.
+</Info>
+
+### `--no-browser`
+
+Skips auto-opening the dashboard in your default browser at startup.
+
+```bash
+ccxray claude --no-browser
+ccxray --no-browser
+```
+
+Browser launch is also suppressed when the `BROWSER` environment variable is set to `none`, or when the `CI` or `SSH_TTY` environment variables are set (detected automatically).
+
+## Passing arguments through to Claude Code
+
+All arguments after the `claude` subcommand are forwarded verbatim to the `claude` binary. ccxray only consumes `--port` and `--no-browser` when they appear _before_ `claude`; anything after is Claude Code's concern.
+
+```bash
+ccxray claude --continue              # Resume the most recent session
+ccxray claude --resume abc123         # Resume a specific session by ID
+ccxray --port 8080 claude --continue  # Custom port + resume
+ccxray claude --model claude-opus-4   # Pin a specific model
+```
+
+<Warning>
+  Placing `--port` after `claude` will pass it to Claude Code instead of ccxray, which is not what you want. Always put ccxray flags before the `claude` subcommand.
+</Warning>

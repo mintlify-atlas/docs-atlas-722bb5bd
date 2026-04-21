@@ -1,80 +1,129 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: run ccxray with Claude Code in one command"
+description: "Run one command to start the proxy, launch Claude Code through it, and open the dashboard — no API keys, config files, or build steps required."
 ---
 
-## Get started in three steps
+ccxray requires Node.js 18 or later and Claude Code. Once those are in place, a single `npx` command starts everything: the proxy, Claude Code pointed at it, and the dashboard opened automatically in your browser.
 
-Get your documentation site running locally and make your first customization.
+<Info>
+  If you don't have Claude Code installed, run `npm install -g @anthropic-ai/claude-code` first.
+</Info>
 
-### Step 1: Set up your local environment
+## Run ccxray
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Steps>
+  <Step title="Start the proxy and launch Claude Code">
+    Run the following command in your project directory:
 
-### Step 2: Deploy your changes
+    ```bash
+    npx ccxray claude
+    ```
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ccxray starts a transparent HTTP proxy on port 5577, launches Claude Code with `ANTHROPIC_BASE_URL` pointing at the proxy, and opens the dashboard in your browser at `http://localhost:5577`.
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    You'll see a line like this in your terminal confirming the connection:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```
+    ccxray → http://localhost:5577
+    ```
 
-### Step 3: Go live
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Use Claude Code normally">
+    Work in Claude Code as you normally would. Every API call is captured in real time — requests, responses, token usage, and cost all appear in the dashboard the moment they arrive.
+  </Step>
+
+  <Step title="Inspect your session">
+    Open `http://localhost:5577` in your browser (it opens automatically). The dashboard shows a live timeline of every turn: cost, cache status, tool calls, and context window usage.
+  </Step>
+
+  <Step title="Run in multiple projects">
+    Open a second terminal in another project directory and run `ccxray claude` again. It discovers the running hub and connects to it automatically — both projects appear in the same dashboard.
+
+    ```bash
+    # Terminal 1
+    cd ~/project-a && npx ccxray claude
+
+    # Terminal 2
+    cd ~/project-b && npx ccxray claude
+
+    # Both projects visible in one dashboard at http://localhost:5577
+    ```
+  </Step>
+</Steps>
+
+## Check hub status
+
+Use the `status` subcommand to see what's running:
+
+```bash
+ccxray status
+```
+
+Example output:
+
+```
+Hub: http://localhost:5577 (pid 12345, uptime 3600s, v1.6.0)
+Connected clients (2):
+  [1] pid 23456 — ~/dev/project-a
+  [2] pid 34567 — ~/dev/project-b
+```
+
+## Other ways to run
+
+<CodeGroup>
+
+```bash Proxy only (no Claude)
+ccxray
+```
+
+```bash Pass arguments to Claude Code
+ccxray claude --continue
+```
+
+```bash Custom port (independent, no hub sharing)
+ccxray --port 8080 claude
+```
+
+```bash Skip auto-opening the browser
+ccxray claude --no-browser
+```
+
+```bash Point an existing Claude session at a running hub
+ANTHROPIC_BASE_URL=http://localhost:5577 claude
+```
+
+</CodeGroup>
+
+<Note>
+  Using `--port` opts out of hub sharing. Each ccxray instance on a custom port runs independently, with its own proxy and dashboard.
+</Note>
+
+## What happens at startup
+
+When you run `npx ccxray claude`, the following sequence occurs:
+
+1. ccxray checks `~/.ccxray/hub.json` for an existing hub.
+2. If no hub is found, it forks a detached hub process and writes a lockfile once the hub is ready.
+3. ccxray registers itself as a client with the hub, then spawns `claude` with `ANTHROPIC_BASE_URL=http://localhost:5577`.
+4. If a hub is already running, ccxray skips steps 1–2 and connects directly.
+5. The dashboard opens in your browser automatically (unless `--no-browser` or `BROWSER=none` is set).
+
+If the hub crashes, connected clients detect it within 5 seconds and automatically recover by forking a new hub.
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="How it works" icon="diagram-project" href="/how-it-works">
+    Proxy architecture, hub mode, session detection, and log format
+  </Card>
+  <Card title="Dashboard features" icon="gauge" href="/dashboard/timeline">
+    Timeline, cost analytics, system prompt tracker, and request interceptor
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/configuration/cli-flags">
+    All CLI flags and environment variables
+  </Card>
+  <Card title="Multi-project hub" icon="network-wired" href="/configuration/multi-project">
+    How hub mode works and how to opt out
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

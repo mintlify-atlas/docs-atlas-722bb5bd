@@ -1,0 +1,189 @@
+---
+title: 'System prompts API: version history and block diffs'
+description: 'Browse the system prompt version history across all Claude Code agents and compute block-level diffs between any two versions by hash.'
+---
+
+ccxray tracks every distinct system prompt it sees, indexed by agent type and content hash. The system prompts API lets you list all observed versions and compute a block-level diff between any two of them. This is useful for spotting when Anthropic silently updates Claude Code's built-in instructions.
+
+## Agents
+
+Each system prompt is associated with the Claude Code agent that sent it. The known agent keys are:
+
+| Key | Label |
+|-----|-------|
+| `orchestrator` | Orchestrator |
+| `general-purpose` | General Purpose |
+| `explore` | Explore |
+| `web-search` | Web Search |
+| `title-generator` | Title Generator |
+| `name-generator` | Name Generator |
+| `plan` | Plan |
+| `codex-rescue` | Codex Rescue |
+| `claude-code-guide` | Claude Code Guide |
+| `summarizer` | Summarizer |
+| `translator` | Translator |
+| `sdk-agent` | SDK Agent |
+
+---
+
+## GET /_api/sysprompt/versions
+
+Returns the list of all observed system prompt versions, sorted by `firstSeen` descending. Optionally filter to a single agent.
+
+### Query parameters
+
+<ParamField query="agent" type="string">
+  Filter results to a single agent key (e.g., `orchestrator`). Omit to return versions for all agents.
+</ParamField>
+
+<CodeGroup>
+
+```bash All versions
+curl http://localhost:5577/_api/sysprompt/versions
+```
+
+```bash Filtered to orchestrator
+curl "http://localhost:5577/_api/sysprompt/versions?agent=orchestrator"
+```
+
+```json Response
+{
+  "versions": [
+    {
+      "version": "1",
+      "reqId": "1713700000000-abc1",
+      "b2Len": 42800,
+      "coreLen": 38500,
+      "coreHash": "a1b2c3d4e5f6",
+      "firstSeen": "2024-04-21T10:00:00.000Z",
+      "agentKey": "orchestrator",
+      "agentLabel": "Orchestrator"
+    }
+  ],
+  "agents": [
+    { "key": "orchestrator", "label": "Orchestrator" },
+    { "key": "general-purpose", "label": "General Purpose" }
+  ]
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="versions" type="object[]" required>
+  Array of system prompt version objects, sorted by `firstSeen` descending.
+
+  <Expandable title="version properties">
+    <ResponseField name="version" type="string">
+      Version number as a string (monotonically increasing counter per agent).
+    </ResponseField>
+    <ResponseField name="reqId" type="string">
+      ID of the first entry that carried this version. Use with `/_api/entry/:id` to load the raw system prompt.
+    </ResponseField>
+    <ResponseField name="b2Len" type="number">
+      Length in characters of the B2 block — the agent-specific portion of the system prompt that follows the shared header.
+    </ResponseField>
+    <ResponseField name="coreLen" type="number">
+      Length in characters of the core content used for hashing.
+    </ResponseField>
+    <ResponseField name="coreHash" type="string">
+      Content hash of the core system prompt. Used as the `a` and `b` parameters in `/_api/sysprompt/diff`.
+    </ResponseField>
+    <ResponseField name="firstSeen" type="string">
+      ISO 8601 timestamp when this version was first observed.
+    </ResponseField>
+    <ResponseField name="agentKey" type="string">
+      Agent identifier key (see agent table above).
+    </ResponseField>
+    <ResponseField name="agentLabel" type="string">
+      Human-readable agent name.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="agents" type="object[]" required>
+  All agent keys observed in the version index.
+
+  <Expandable title="agent properties">
+    <ResponseField name="key" type="string">Agent key.</ResponseField>
+    <ResponseField name="label" type="string">Human-readable agent name.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## GET /_api/sysprompt/diff
+
+Computes a block-level unified diff between two system prompt versions identified by their `coreHash`.
+
+### Query parameters
+
+<ParamField query="a" type="string" required>
+  `coreHash` of the first (older) version.
+</ParamField>
+
+<ParamField query="b" type="string" required>
+  `coreHash` of the second (newer) version.
+</ParamField>
+
+<ParamField query="agent" type="string" default="orchestrator">
+  Agent key to resolve the hashes against. Both `a` and `b` must belong to the same agent.
+</ParamField>
+
+<CodeGroup>
+
+```bash Request
+curl "http://localhost:5577/_api/sysprompt/diff?a=a1b2c3d4e5f6&b=f6e5d4c3b2a1&agent=orchestrator"
+```
+
+```json Response
+{
+  "a": { "version": "1", "b2Len": 38500 },
+  "b": { "version": "2", "b2Len": 39200 },
+  "blockDiff": {
+    "blocks": [
+      {
+        "type": "unchanged",
+        "content": "You are Claude Code..."
+      },
+      {
+        "type": "removed",
+        "content": "Old instructions paragraph."
+      },
+      {
+        "type": "added",
+        "content": "New instructions paragraph."
+      }
+    ]
+  }
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="a" type="object" required>
+  Metadata for the first version.
+
+  <Expandable title="properties">
+    <ResponseField name="version" type="string">Version number string.</ResponseField>
+    <ResponseField name="b2Len" type="number">B2 block length in characters.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="b" type="object" required>
+  Metadata for the second version.
+
+  <Expandable title="properties">
+    <ResponseField name="version" type="string">Version number string.</ResponseField>
+    <ResponseField name="b2Len" type="number">B2 block length in characters.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="blockDiff" type="object" required>
+  Block-level unified diff between the two versions. The structure contains an array of diff blocks, each tagged with `"unchanged"`, `"added"`, or `"removed"`, and the corresponding text content.
+</ResponseField>
+
+<Note>If either hash is not found for the specified agent, the endpoint returns `404` with `{"error":"version not found"}`.</Note>

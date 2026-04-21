@@ -1,0 +1,115 @@
+---
+title: "ccxray architecture: proxy, hub mode, and data flow"
+description: "ccxray intercepts every Claude Code API call, writes request and response JSON to disk, and streams live updates to the dashboard — all on the same port."
+---
+
+ccxray sits in the network path between Claude Code and the Anthropic API. It receives each request, writes it to disk, forwards it upstream unchanged, captures the streaming response, writes that to disk too, calculates cost and token usage, and broadcasts the result to the dashboard via server-sent events — all on the same port. No API key configuration is required because ccxray passes through whatever Claude Code sends.
+
+## Data flow
+
+```
+Claude Code  ──►  ccxray (:5577)  ──►  api.anthropic.com
+                       │
+                       ▼
+               ~/.ccxray/logs/ (JSON)
+                       │
+                       ▼
+                   Dashboard (same port)
+```
+
+In detail, each request follows this path:
+
+```
+Claude Code → proxy receives request → detect session (explicit or inferred)
+  → [intercept check] → log {id}_req.json → forward to Anthropic
+  → capture SSE response → log {id}_res.json → calculate cost
+  → broadcast via SSE (includes sessionInferred flag) → dashboard updates
+```
+
+## Log format
+
+All logs are stored in `~/.ccxray/logs/` (configurable with `CCXRAY_HOME`). Each API call produces two files:
+
+- `{timestamp}_req.json` — the request body (model, messages, system hash, tools hash)
+- `{timestamp}_res.json` — the parsed server-sent events from the response stream
+
+System prompts and tool definitions are stored separately by content hash (`sys_{hash}.json`, `tools_{hash}.json`) so repeated identical content is only written once. The request file stores a `sysHash` and `toolsHash` reference instead of the full content.
+
+```
+~/.ccxray/
+├── hub.json          # Hub lockfile (port, pid, version, startedAt)
+├── hub.log           # Hub process stdout/stderr
+└── logs/
+    ├── 1714000000000_req.json
+    ├── 1714000000000_res.json
+    ├── sys_a3f9c21b4d2e.json
+    └── tools_7b8e1a3f9c4d.json
+```
+
+## In-memory store
+
+The in-memory store holds up to 5000 entries by default. When the limit is reached, the oldest entries are evicted from memory — disk logs are not affected. You can change the cap with the `CCXRAY_MAX_ENTRIES` environment variable.
+
+On startup, ccxray restores entries from disk logs so the dashboard shows history from previous sessions, not just the current run.
+
+## Session detection
+
+ccxray groups API calls into sessions using two strategies:
+
+**Explicit session ID** — Claude Code embeds a `session_id` in the request's `metadata.user_id` field. When present, this is the authoritative session identifier. New sessions are detected when the ID changes.
+
+**Inferred session** — Subagent requests (bare requests with no session ID, no system prompt with `Primary working directory:`, no tool definitions, and 1–2 messages) are attributed to the most recently active parent session. The scoring algorithm gives a large priority boost to sessions with in-flight requests, then sorts by recency. Only sessions seen within the last 30 seconds are considered candidates.
+
+Direct API traffic without a session ID and with no matching active session falls back to a synthetic `direct-api` session.
+
+## Hub mode
+
+The multi-project hub is the default when you run `ccxray claude` without `--port`. The first invocation forks a detached hub process; subsequent invocations connect to it as clients.
+
+```
+ccxray claude (1st)  → fork detached hub → connect as client → spawn claude
+ccxray claude (2nd)  → discover hub via ~/.ccxray/hub.json → connect as client → spawn claude
+                              ↓
+                     Hub (detached process)
+                       ├── HTTP proxy on :5577
+                       ├── Dashboard (same port)
+                       ├── Client registry (register/unregister/health)
+                       └── Idle shutdown (5s after last client exits)
+```
+
+### Hub lifecycle
+
+- The hub lockfile (`~/.ccxray/hub.json`) is written only after the server's `listen()` call succeeds. This serves as the readiness signal — clients poll for this file before connecting.
+- The hub log (`~/.ccxray/hub.log`) captures the detached process's stdout and stderr. It is truncated to 100 KB when it exceeds 1 MB.
+- When all clients disconnect, the hub waits 5 seconds and then shuts down and removes the lockfile.
+- A fork lock (`~/.ccxray/hub.fork.lock`) prevents multiple clients from racing to fork a hub simultaneously. The lock is stale after 15 seconds or if the owning pid is dead.
+
+### Hub discovery
+
+When a client starts, it reads `hub.json` and verifies both that the recorded pid is alive and that the health endpoint (`/_api/health`) responds. If the lockfile is missing, it probes the default port directly for an orphan hub and reconstructs the lockfile from the live hub's status response.
+
+### Crash recovery
+
+Each client monitors the hub pid every 5 seconds. If the hub is dead, the client clears the lockfile, acquires the fork lock, forks a new hub, and re-registers once the new hub is ready. Because the fork lock acts as a mutex, only one client forks the replacement even when multiple clients detect the crash simultaneously.
+
+### Version compatibility
+
+When a client connects to an existing hub, the versions are compared:
+
+- Same major version — connection proceeds normally.
+- Different minor version — connection proceeds with a warning printed to the terminal.
+- Different major version — connection is rejected with an error message asking you to restart all ccxray instances.
+
+<Note>
+  Using `--port` bypasses hub mode entirely. Each ccxray instance on an explicit port runs as a standalone server with its own proxy, dashboard, and log directory.
+</Note>
+
+## Request interception
+
+When intercept mode is enabled for a session, incoming requests are held before being forwarded. The dashboard shows the pending request and lets you inspect and edit the model, messages, system prompt, or tools before approving or rejecting. If no action is taken within the configured timeout (default: 120 seconds), the request is forwarded automatically.
+
+## Upstream configuration
+
+By default, ccxray forwards to `https://api.anthropic.com`. You can point it at a different upstream — such as a corporate gateway — with `ANTHROPIC_BASE_URL`. Corporate HTTP proxies are supported via `HTTPS_PROXY` / `https_proxy`, which routes outbound HTTPS traffic through an HTTP CONNECT tunnel.
+
+The `CCXRAY_MODEL_PREFIX` variable prepends a string to the model name before forwarding, which is useful when the upstream expects a vendor-prefixed name (for example, `databricks-`) that Claude Code doesn't produce.

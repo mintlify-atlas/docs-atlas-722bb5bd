@@ -1,0 +1,96 @@
+---
+title: "Multi-project hub mode: share ccxray across terminals"
+description: "How hub mode works when you run ccxray in multiple terminals, including crash recovery, version compatibility, idle shutdown, and opting out."
+---
+
+When you run `ccxray claude` in more than one terminal, ccxray automatically shares a single proxy and dashboard between all of them. This is called hub mode. You get one URL, one timeline, and one cost view across every project — no extra configuration required.
+
+## How hub mode works
+
+The first `ccxray claude` invocation forks a detached hub process and then connects to it as a client. Every subsequent `ccxray claude` discovers the running hub and connects directly, without starting a new server.
+
+```
+ccxray claude (1st)  →  fork detached hub  →  connect as client  →  spawn claude
+ccxray claude (2nd)  →  discover hub       →  connect as client  →  spawn claude
+```
+
+The hub runs silently in the background. Its stdout and stderr are redirected to `~/.ccxray/hub.log`.
+
+## Example: two projects sharing one dashboard
+
+```bash
+# Terminal 1
+cd ~/project-a && ccxray claude     # Starts hub + claude
+
+# Terminal 2
+cd ~/project-b && ccxray claude     # Connects to existing hub
+
+# Both projects visible in one dashboard at http://localhost:5577
+```
+
+Both Claude Code sessions appear in the dashboard under their respective project directories. You can switch between them using the project column in the Miller-column layout.
+
+## Hub files
+
+| Path | Purpose |
+|---|---|
+| `~/.ccxray/hub.json` | Lockfile written after the hub's `listen()` call succeeds. Its existence signals that the hub is ready to accept client registrations. Contains port, PID, version, and start time. |
+| `~/.ccxray/hub.log` | stdout and stderr of the detached hub process. Check here if the hub fails to start. |
+
+The base directory defaults to `~/.ccxray` and can be changed with the `CCXRAY_HOME` environment variable.
+
+## Crash recovery
+
+If the hub process dies unexpectedly, connected clients notice within 5 seconds. One client acquires a fork lock and starts a new hub; all other clients wait for it to become ready. Claude Code sessions remain uninterrupted during this window — the recovery is transparent.
+
+<Note>
+  The fork lock prevents multiple clients from racing to start a new hub simultaneously. If a client crashes while holding the lock and it has been held for more than 15 seconds, the next client treats it as stale and takes over.
+</Note>
+
+## Version compatibility
+
+When a client connects to a hub, ccxray compares their versions using semver rules:
+
+| Mismatch | Result |
+|---|---|
+| Same version | Silent |
+| Patch difference | Silent |
+| Minor version difference | Warning printed to stderr |
+| Major version difference | Fatal — client refuses to connect |
+
+If you see a major version rejection, close all ccxray terminals and restart. Running `ccxray status` shows the hub's current version.
+
+## Checking hub status
+
+```bash
+ccxray status
+```
+
+```
+Hub: http://localhost:5577 (pid 12345, uptime 3600s, v1.6.0)
+Connected clients (2):
+  [1] pid 23456 — ~/dev/project-a
+  [2] pid 34567 — ~/dev/project-b
+```
+
+The status command reads the lockfile, verifies the hub PID is alive, and queries the hub's HTTP API directly. If the lockfile points to a dead process it is cleaned up automatically.
+
+## Idle shutdown
+
+The hub exits 5 seconds after the last client disconnects. This keeps the process list clean without requiring you to manually stop it. The lockfile is removed on exit.
+
+If you need the proxy to stay up permanently (for example, to point a long-running Claude Code session at a running ccxray without using `ccxray claude`), run `ccxray` without any subcommand. That starts a standalone server that stays alive until you stop it.
+
+## Opting out of hub mode
+
+Pass `--port` to run an independent server that does not participate in hub discovery:
+
+```bash
+ccxray --port 8080 claude   # Standalone on :8080; no hub sharing
+```
+
+Each `--port` instance is completely isolated. They do not share sessions, logs, or the dashboard.
+
+<Tip>
+  Use `--port` when you want to run separate ccxray instances for different contexts — for example, one for a local project and one forwarding to a corporate API gateway — without them appearing in the same dashboard.
+</Tip>

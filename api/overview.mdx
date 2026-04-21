@@ -1,0 +1,118 @@
+---
+title: 'REST API overview: all endpoints and authentication'
+description: 'Complete reference for the ccxray REST API: base URL, optional AUTH_TOKEN authentication, all endpoints, and curl examples for every category.'
+---
+
+The ccxray proxy server exposes a REST API on the same port as the dashboard (default `5577`). Every endpoint returns JSON. The API gives you programmatic access to recorded turns, token breakdowns, system prompt diffs, request interception controls, cost data, and real-time events.
+
+## Base URL
+
+```
+http://localhost:5577
+```
+
+Use a custom port with the `--port` flag; the API moves with the server.
+
+## Authentication
+
+Authentication is disabled by default. To protect the API, set the `AUTH_TOKEN` environment variable before starting ccxray:
+
+```bash
+AUTH_TOKEN=mysecrettoken npx ccxray claude
+```
+
+When `AUTH_TOKEN` is set, every request must include the token as a Bearer header or query parameter:
+
+```bash
+# Bearer header (preferred)
+curl -H "Authorization: Bearer mysecrettoken" http://localhost:5577/_api/entries
+
+# Query parameter
+curl "http://localhost:5577/_api/entries?token=mysecrettoken"
+```
+
+<Note>Hub IPC endpoints (`/_api/hub/*`) bypass `AUTH_TOKEN` authentication. They are used internally by the `ccxray status` CLI command and multi-project hub coordination.</Note>
+
+## All endpoints
+
+### Entries
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/_api/entries` | List all entries with session titles |
+| `GET` | `/_api/entry/:id` | Full request + response for one entry (lazy loaded) |
+| `GET` | `/_api/tokens/:id` | Token breakdown for an entry's request |
+
+### System prompts
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/_api/sysprompt/versions` | System prompt version list, optionally filtered by agent |
+| `GET` | `/_api/sysprompt/diff` | Block-level diff between two system prompt versions |
+
+### Intercept
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/_api/intercept/toggle` | Enable or disable intercept mode for a session |
+| `POST` | `/_api/intercept/:reqId/approve` | Approve (and optionally modify) an intercepted request |
+| `POST` | `/_api/intercept/:reqId/reject` | Reject an intercepted request (returns 499 to Claude Code) |
+| `POST` | `/_api/intercept/timeout` | Set the intercept auto-timeout (30–180 seconds) |
+
+### Costs
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/_api/costs/current-block` | Active 5-hour usage block or most recent completed block |
+| `GET` | `/_api/costs/daily` | Daily cost breakdown |
+| `GET` | `/_api/costs/monthly` | Monthly cost breakdown |
+| `GET` | `/_api/pricing` | Model pricing table |
+
+### Settings and hub
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/_api/settings` | Current plan config and preferences |
+| `POST` | `/_api/settings` | Update settings (e.g., `statusLine`) |
+| `GET` | `/_api/hub/status` | Hub info and connected clients |
+
+### Streaming events
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/_events` | Server-Sent Events stream for real-time dashboard updates |
+
+## Quick examples
+
+<CodeGroup>
+
+```bash List entries
+curl http://localhost:5577/_api/entries
+```
+
+```bash Get a single entry
+curl http://localhost:5577/_api/entry/abc123
+```
+
+```bash Current usage block
+curl http://localhost:5577/_api/costs/current-block
+```
+
+```bash Settings
+curl http://localhost:5577/_api/settings
+```
+
+</CodeGroup>
+
+<CodeGroup>
+
+```bash With authentication
+curl -H "Authorization: Bearer mysecrettoken" \
+  http://localhost:5577/_api/entries
+```
+
+```bash Subscribe to events
+curl -N http://localhost:5577/_events
+```
+
+</CodeGroup>

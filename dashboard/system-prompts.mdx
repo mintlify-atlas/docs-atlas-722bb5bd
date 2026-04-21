@@ -1,0 +1,133 @@
+---
+title: "System prompt version tracking and unified diff viewer"
+description: "Browse versioned system prompts across 12 Claude Code agent types, compare changes with a unified diff viewer, and inspect B2 block ownership."
+---
+
+The System Prompt page gives you complete visibility into the instructions Anthropic sends to every Claude Code sub-agent. ccxray records every unique system prompt it sees, classifies it by agent type, deduplicates by content hash, and presents a three-column Miller-column browser with a unified diff viewer for comparing versions.
+
+Classification precision was verified against 12,730 real captured prompts — 100% of classifications are correct. Prompts that cannot be identified with confidence are honestly marked `unknown` instead of being silently bucketed into a catch-all.
+
+## Three-column layout
+
+The System Prompt page uses its own three-column Miller layout:
+
+| Column | Contents |
+|---|---|
+| **Agents** | One row per recognised agent type, sorted by a canonical order. Shows version count and number of unique content changes. |
+| **Versions** | All captured versions for the selected agent, newest first. Unchanged versions (same `coreHash`) are dimmed. Rows with content changes show a green or red size delta. |
+| **Detail** | Full prompt content or unified diff for the selected version pair. |
+
+Navigate between columns with `←` / `→`. Switch between content and diff modes with `Space`.
+
+## Recognised agent types
+
+ccxray classifies system prompts against 12 known agent types using B2 prefix matching:
+
+| Agent key | Label | Role |
+|---|---|---|
+| `orchestrator` | Orchestrator | The main interactive agent that dispatches to sub-agents |
+| `general-purpose` | General Purpose | Generic assistant sub-agent |
+| `explore` | Explore | File search specialist |
+| `web-search` | Web Search | Web browsing assistant |
+| `title-generator` | Title Generator | Generates session titles |
+| `name-generator` | Name Generator | Generates kebab-case names |
+| `plan` | Plan | Software architect and planning agent |
+| `codex-rescue` | Codex Rescue | Thin wrapper around the Codex model |
+| `claude-code-guide` | Claude Code Guide | Built-in help agent |
+| `summarizer` | Summarizer | Conversation summarisation |
+| `translator` | Translator | Language translation |
+| `sdk-agent` | SDK Agent | Claude Agent SDK callers |
+
+The `KNOWN_AGENTS` registry in `server/system-prompt.js` drives classification by checking whether the B2 block (the third element of the system prompt array) starts with each agent's prefix:
+
+```js
+const KNOWN_AGENTS = [
+  { prefix: 'You are an interactive agent',                key: 'orchestrator',      label: 'Orchestrator' },
+  { prefix: 'You are an agent for Claude Code',            key: 'general-purpose',   label: 'General Purpose' },
+  { prefix: 'You are a file search specialist',            key: 'explore',           label: 'Explore' },
+  { prefix: 'You are an assistant for performing a web',   key: 'web-search',        label: 'Web Search' },
+  // ...and 8 more
+];
+```
+
+## Unknown agent detection
+
+When Anthropic ships a new sub-agent that ccxray doesn't recognise, a one-time warning is printed to the terminal showing the first 120 characters of the prompt:
+
+```
+[classify] new agent bucket key="new-agent" — register in KNOWN_AGENTS?
+B2="You are a new specialised agent that..."
+```
+
+This surfaces new agents immediately rather than silently dropping them into a catch-all bucket. The warning fires once per unique unknown prompt (deduplicated by MD5 hash of B2).
+
+## Content-based version deduplication
+
+Versions are keyed by `coreHash` — an MD5 hash of the B2 block content — rather than by Claude Code's version string. This means:
+
+- Multiple Claude Code version bumps that don't change the actual prompt content collapse into a single version entry.
+- Only genuine content changes create new version entries.
+- Unchanged versions appear dimmed in the version list with no size delta shown.
+- The `firstSeen` timestamp comes from the file modification time, not from filename parsing.
+
+## B2 block structure
+
+Claude Code's Orchestrator system prompt is split into named blocks by ccxray for per-block ownership labelling and independent diffing. The B2 block is the third element of the system prompt array and contains all user-configurable content:
+
+| Block | Owner | Contents |
+|---|---|---|
+| `coreInstructions` | anthropic | The main agent instructions before any user configuration |
+| `customSkills` | user | Your custom slash commands (`# User's Current Configuration`) |
+| `customAgents` | user | Custom agents (`**Available custom agents`) |
+| `pluginSkills` | user | Plugin slash commands (`**Available plugin skills`) |
+| `mcpServersList` | user | Configured MCP servers (`**Configured MCP servers`) |
+| `settingsJson` | user | Your `settings.json` contents |
+| `envAndGit` | user | Environment info and git context (`# Environment` / `<env>`) |
+| `autoMemory` | user | Persistent memory (`# auto memory`) |
+
+Each block is rendered as a collapsible `<details>` element in the inline system prompt viewer, with an ownership badge — `anthropic` in blue, `user` in green — and a character count.
+
+<Note>
+The block split uses marker patterns to find section boundaries. `coreInstructions` is everything before the first marker; subsequent blocks extend to the next marker. Only B2 is split; B1 (the Claude Code identity header) is treated as a single unit.
+</Note>
+
+## Diff viewer
+
+Selecting a version in diff mode (`Space` to toggle) shows a unified diff between that version and the immediately preceding version. The diff is computed server-side in `server/system-prompt.js` using a lightweight Myers-style algorithm with 3-line context.
+
+Each hunk is classified by its add/delete ratio:
+
+| Classification | Badge colour | Condition |
+|---|---|---|
+| `NEW SECTION` | Green | ≥ 5 added lines, 0 deleted |
+| `EXPANSION` | Yellow | More additions than deletions |
+| `REVISION` | Yellow | More deletions than additions |
+| `MINOR EDIT` | Dim | ≤ 2 total changed lines |
+
+`MINOR EDIT` hunks can be hidden with the **hide MINOR EDIT** toggle to focus on substantive changes.
+
+Navigate between hunks with `j` (next) and `k` (previous). The status bar at the bottom shows the current hunk position.
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `←` / `→` | Move focus between Agents and Versions columns |
+| `↑` / `↓` | Select previous/next agent or version |
+| `Space` | Toggle between Content and Diff mode |
+| `j` | Next diff hunk |
+| `k` | Previous diff hunk |
+
+## API endpoints
+
+The system prompt data is served from two REST endpoints:
+
+```
+GET  /_api/sysprompt/versions
+     Returns: { versions: [...], agents: [...] }
+
+GET  /_api/sysprompt/diff?a=<hashA>&b=<hashB>&agent=<agentKey>
+     Returns: { blockDiff: [{ block, status, textB, blockDiff, ... }] }
+```
+
+The `versions` endpoint returns all captured versions sorted newest-first, with `agentKey`, `agentLabel`, `version` (Claude Code version string), `coreHash`, `coreLen`, and `firstSeen`. The `diff` endpoint computes a per-block diff on demand; passing the same hash for both `a` and `b` returns the full content of each block without a diff.

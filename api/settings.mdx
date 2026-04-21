@@ -1,0 +1,238 @@
+---
+title: 'Settings API: plan detection, hub status, and SSE events'
+description: 'Read and update ccxray settings including the auto-detected subscription plan, token limits, and status line preference. Also covers hub status and SSE events.'
+---
+
+The settings API exposes the detected Claude Code subscription plan and associated quota parameters, along with a writable `statusLine` preference. This page also documents the hub status endpoint and the Server-Sent Events stream used by the dashboard for real-time updates.
+
+---
+
+## GET /_api/settings
+
+Returns the currently active plan configuration and user preferences. The plan is either auto-detected from recent usage data or overridden by the `CCXRAY_PLAN` environment variable.
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/settings
+```
+
+```json Response (auto-detected Max 5x)
+{
+  "plan": "max5x",
+  "label": "Max 5x",
+  "source": "auto",
+  "confidence": "high",
+  "cacheTtlMs": 3600000,
+  "tokens5h": 220000,
+  "monthlyUSD": 100,
+  "autoCompactPct": 0.835
+}
+```
+
+```json Response (env override)
+{
+  "plan": "pro",
+  "label": "Pro",
+  "source": "env",
+  "confidence": "high",
+  "cacheTtlMs": 300000,
+  "tokens5h": 50000,
+  "monthlyUSD": 20,
+  "autoCompactPct": 0.835
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="plan" type="string" required>
+  Detected plan identifier. One of `"pro"`, `"max5x"`, `"max20x"`, or `"api-key"`.
+</ResponseField>
+
+<ResponseField name="label" type="string" required>
+  Human-readable plan name (e.g., `"Max 5x"`, `"Pro"`, `"API key"`).
+</ResponseField>
+
+<ResponseField name="source" type="string" required>
+  How the plan was determined. `"auto"` means inferred from `cache_creation` usage fields in recent responses (detecting Max vs Pro/API-key from the `ephemeral_1h_input_tokens` vs `ephemeral_5m_input_tokens` signals); `"env"` means the `CCXRAY_PLAN` environment variable is set; `"default"` means insufficient data and the conservative `api-key` fallback is active.
+</ResponseField>
+
+<ResponseField name="confidence" type="string" required>
+  Detection confidence. `"high"` when the signal is clear (≥5 qualifying samples with consistent cache TTL type); `"low"` when mixed signals are present; `"insufficient"` when fewer than 5 qualifying samples have been seen. Note: Max 5x and Max 20x cannot be distinguished from cache data — both resolve to `max5x` under auto-detection.
+</ResponseField>
+
+<ResponseField name="cacheTtlMs" type="number" required>
+  Prompt cache TTL for this plan in milliseconds. `300000` (5 minutes) for Pro and API key; `3600000` (1 hour) for Max plans.
+</ResponseField>
+
+<ResponseField name="tokens5h" type="number" required>
+  Approximate 5-hour token quota for this plan. `0` for `api-key` (metered, no fixed window).
+</ResponseField>
+
+<ResponseField name="monthlyUSD" type="number" required>
+  Published monthly subscription price in USD. `0` for `api-key`.
+</ResponseField>
+
+<ResponseField name="autoCompactPct" type="number" required>
+  The Claude Code auto-compact threshold. Always `0.835` (83.5%). This is the context usage level at which Claude Code triggers context compaction.
+</ResponseField>
+
+<Tip>To force a specific plan, set the `CCXRAY_PLAN` environment variable to `pro`, `max5x`, `max20x`, or `api-key` before starting ccxray.</Tip>
+
+---
+
+## POST /_api/settings
+
+Updates user preferences. Currently supports toggling the terminal status line.
+
+### Request body
+
+<ParamField body="statusLine" type="boolean">
+  Whether to show the live status line in terminal output. `true` enables it; `false` disables it.
+</ParamField>
+
+<CodeGroup>
+
+```bash Disable status line
+curl -X POST http://localhost:5577/_api/settings \
+  -H "Content-Type: application/json" \
+  -d '{"statusLine": false}'
+```
+
+```bash Enable status line
+curl -X POST http://localhost:5577/_api/settings \
+  -H "Content-Type: application/json" \
+  -d '{"statusLine": true}'
+```
+
+```json Response
+{
+  "statusLine": false
+}
+```
+
+</CodeGroup>
+
+The response is the full updated settings object persisted to disk. The change takes effect immediately without restarting the server.
+
+---
+
+## GET /_api/hub/status
+
+Returns information about the running hub process and all currently connected ccxray clients. This endpoint bypasses `AUTH_TOKEN` authentication and is used internally by the `ccxray status` CLI command.
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/hub/status
+```
+
+```json Response
+{
+  "app": "ccxray",
+  "port": 5577,
+  "pid": 12345,
+  "version": "1.2.3",
+  "uptime": 3842,
+  "clients": [
+    {
+      "pid": 12400,
+      "cwd": "/home/user/project-a",
+      "connectedAt": "2024-04-21T09:00:00.000Z"
+    },
+    {
+      "pid": 12450,
+      "cwd": "/home/user/project-b",
+      "connectedAt": "2024-04-21T09:15:00.000Z"
+    }
+  ]
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="app" type="string" required>
+  Always `"ccxray"`. Used by hub discovery to verify the service identity.
+</ResponseField>
+
+<ResponseField name="port" type="number" required>
+  Port the hub is listening on.
+</ResponseField>
+
+<ResponseField name="pid" type="number" required>
+  Process ID of the hub.
+</ResponseField>
+
+<ResponseField name="version" type="string" required>
+  ccxray version string.
+</ResponseField>
+
+<ResponseField name="uptime" type="number" required>
+  Hub process uptime in seconds.
+</ResponseField>
+
+<ResponseField name="clients" type="object[]" required>
+  Array of currently registered clients (ccxray processes that connected to this hub).
+
+  <Expandable title="client properties">
+    <ResponseField name="pid" type="number">Process ID of the client.</ResponseField>
+    <ResponseField name="cwd" type="string">Working directory the client was launched from.</ResponseField>
+    <ResponseField name="connectedAt" type="string">ISO 8601 timestamp when the client registered.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<Note>This endpoint is also used internally for orphan hub recovery. When the `~/.ccxray/hub.json` lockfile is missing, new ccxray clients probe this endpoint on the default port to locate a running hub and reconstruct the lockfile.</Note>
+
+---
+
+## GET /_events
+
+Opens a persistent Server-Sent Events connection. The dashboard uses this stream for all real-time updates. The endpoint requires the same `AUTH_TOKEN` as other API endpoints when authentication is enabled.
+
+<CodeGroup>
+
+```bash Subscribe
+curl -N http://localhost:5577/_events
+```
+
+```text Event stream (example)
+data: {"_type":"session_status","sessionId":"a1b2c3d4-...","active":true,"lastSeenAt":"2024-04-21T10:00:00.000Z"}
+
+data: {"id":"1713700000000-abc1","ts":1713700000000,"sessionId":"a1b2c3d4-...","model":"claude-opus-4-5","elapsed":"?","status":null,...}
+
+data: {"_type":"intercept_toggled","sessionId":"a1b2c3d4-...","enabled":true}
+
+data: {"_type":"pending_request","requestId":"1713700001000-xyz9","sessionId":"a1b2c3d4-...","body":{...}}
+
+data: {"_type":"session_title_update","sessionId":"a1b2c3d4-...","title":"Fix the auth bug","titleReqTs":1713700002000}
+```
+
+</CodeGroup>
+
+### Initial state snapshot
+
+When a client connects, ccxray immediately sends the current state before any new events:
+
+1. A `session_status` event for every known session that has been active.
+2. An `intercept_toggled` event for every session that currently has intercept enabled.
+3. A `pending_request` event for every request currently waiting in the intercept queue.
+4. An `intercept_timeout` event with the current auto-timeout value.
+
+### Event types
+
+| `_type` | Description |
+|---------|-------------|
+| *(no `_type`)* | New or updated entry object (same shape as items in `/_api/entries`) |
+| `session_status` | Session became active or idle; includes `sessionId`, `active`, `lastSeenAt` |
+| `intercept_toggled` | Intercept enabled or disabled for a session; includes `sessionId`, `enabled` |
+| `pending_request` | A request is waiting for approval; includes `requestId`, `sessionId`, `body` |
+| `intercept_removed` | A pending request was approved, rejected, or timed out; includes `requestId` |
+| `intercept_timeout` | Auto-timeout value changed; includes `timeout` (seconds) |
+| `session_title_update` | Session title was inferred or updated; includes `sessionId`, `title`, `titleReqTs` |
+| `version_detected` | A new unique system prompt version was seen; includes `version`, `b2Len`, `agentKey`, `agentLabel` |
+
+<Info>The SSE connection uses `Content-Type: text/event-stream` with `Cache-Control: no-cache`. Most HTTP clients reconnect automatically on disconnect. The server sends a keep-alive comment (`:\n\n`) immediately on connection to prevent proxy timeouts.</Info>

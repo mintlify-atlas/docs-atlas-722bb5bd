@@ -1,0 +1,290 @@
+---
+title: 'Entries API: list, inspect, and tokenize API turns'
+description: 'Fetch the full list of recorded Claude Code turns, retrieve per-entry request and response data, and get detailed token breakdowns by entry ID.'
+---
+
+Every request that flows through the ccxray proxy is stored as an **entry**. The entries API lets you list all recorded turns in memory, load the raw request and response bodies for any single entry, and retrieve a detailed token breakdown without loading the full payload upfront.
+
+## GET /_api/entries
+
+Returns a summarized list of all entries currently held in memory (up to `CCXRAY_MAX_ENTRIES`, default 5000), plus a map of session titles.
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/entries
+```
+
+```json Response
+{
+  "entries": [
+    {
+      "id": "1713700000000-abc1",
+      "ts": 1713700000000,
+      "sessionId": "a1b2c3d4-...",
+      "model": "claude-opus-4-5",
+      "elapsed": "3.2s",
+      "status": 200,
+      "isSSE": true,
+      "receivedAt": "2024-04-21T10:00:00.000Z",
+      "usage": {
+        "input_tokens": 8420,
+        "output_tokens": 312,
+        "cache_read_input_tokens": 7200,
+        "cache_creation_input_tokens": 1220
+      },
+      "cost": 0.0041,
+      "maxContext": 200000,
+      "cwd": "/home/user/my-project",
+      "msgCount": 14,
+      "toolCount": 2,
+      "toolCalls": ["Bash", "Read"],
+      "isSubagent": false,
+      "sessionInferred": false,
+      "title": "Fix the authentication bug",
+      "stopReason": "end_turn",
+      "thinkingDuration": null,
+      "duplicateToolCalls": null,
+      "toolFail": false
+    }
+  ],
+  "sessionTitles": {
+    "a1b2c3d4-...": "Fix the authentication bug"
+  }
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="entries" type="object[]" required>
+  Array of summarized entry objects. Each entry contains a subset of fields sufficient for the turn list.
+
+  <Expandable title="entry properties">
+    <ResponseField name="id" type="string">
+      Unique entry identifier. Used as the path parameter for `/_api/entry/:id` and `/_api/tokens/:id`.
+    </ResponseField>
+    <ResponseField name="ts" type="number">
+      Unix timestamp (milliseconds) when the request was received.
+    </ResponseField>
+    <ResponseField name="sessionId" type="string">
+      Session identifier extracted from `metadata.user_id`, or `"direct-api"` for requests without an explicit session.
+    </ResponseField>
+    <ResponseField name="model" type="string">
+      Claude model used for this turn (e.g., `"claude-opus-4-5"`).
+    </ResponseField>
+    <ResponseField name="elapsed" type="string">
+      Human-readable duration (e.g., `"3.2s"`). `"?"` for in-flight requests.
+    </ResponseField>
+    <ResponseField name="status" type="number">
+      HTTP status code from the Anthropic API.
+    </ResponseField>
+    <ResponseField name="isSSE" type="boolean">
+      Whether the response was a streaming SSE response.
+    </ResponseField>
+    <ResponseField name="receivedAt" type="string | null">
+      ISO 8601 timestamp when the complete response was received, or `null` for in-flight.
+    </ResponseField>
+    <ResponseField name="usage" type="object">
+      Token usage counters from the Anthropic response.
+
+      <Expandable title="usage properties">
+        <ResponseField name="input_tokens" type="number">Total input tokens billed.</ResponseField>
+        <ResponseField name="output_tokens" type="number">Output tokens generated.</ResponseField>
+        <ResponseField name="cache_read_input_tokens" type="number">Input tokens served from cache.</ResponseField>
+        <ResponseField name="cache_creation_input_tokens" type="number">Input tokens written to cache.</ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="cost" type="number">
+      Estimated cost in USD for this turn.
+    </ResponseField>
+    <ResponseField name="maxContext" type="number">
+      Maximum context window size for the model in tokens.
+    </ResponseField>
+    <ResponseField name="cwd" type="string | null">
+      Working directory extracted from the system prompt, or `null`.
+    </ResponseField>
+    <ResponseField name="msgCount" type="number">
+      Number of messages in the request.
+    </ResponseField>
+    <ResponseField name="toolCount" type="number">
+      Number of tool definitions included in the request.
+    </ResponseField>
+    <ResponseField name="toolCalls" type="string[]">
+      Names of tools actually invoked in this turn.
+    </ResponseField>
+    <ResponseField name="isSubagent" type="boolean">
+      Whether ccxray detected this as a subagent (Agent tool) call.
+    </ResponseField>
+    <ResponseField name="sessionInferred" type="boolean">
+      Whether the session assignment was inferred rather than explicit.
+    </ResponseField>
+    <ResponseField name="title" type="string | null">
+      Inferred session title from the title-generator agent, or `null`.
+    </ResponseField>
+    <ResponseField name="stopReason" type="string">
+      Stop reason from the Anthropic response (e.g., `"end_turn"`, `"tool_use"`).
+    </ResponseField>
+    <ResponseField name="thinkingDuration" type="number | null">
+      Duration of extended thinking in milliseconds, or `null`.
+    </ResponseField>
+    <ResponseField name="duplicateToolCalls" type="number | null">
+      Count of duplicate tool calls detected, or `null`.
+    </ResponseField>
+    <ResponseField name="toolFail" type="boolean">
+      Whether a tool error was detected in this turn.
+    </ResponseField>
+    <ResponseField name="hasCredential" type="boolean | undefined">
+      Present and `true` when a credential pattern (API key, token, SSH private key, `.env` content) was detected in the response or tool results.
+    </ResponseField>
+    <ResponseField name="toolSources" type="object | undefined">
+      Present when tool calls have taint source labels. Maps tool call index or name to a source classification: `"network"`, `"local:sensitive"`, or `"local"`.
+    </ResponseField>
+    <ResponseField name="tokens" type="object | null">
+      Pre-computed token breakdown if available; `null` until `/_api/tokens/:id` is called.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="sessionTitles" type="object" required>
+  Map from `sessionId` to the most recent inferred title for that session. Only sessions with a title are included.
+</ResponseField>
+
+---
+
+## GET /_api/entry/:id
+
+Returns the full request body and Anthropic API response for a single entry. The data is lazy-loaded from disk on first access.
+
+<ParamField path="id" type="string" required>
+  Entry ID from the `/_api/entries` list.
+</ParamField>
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/entry/1713700000000-abc1
+```
+
+```json Response
+{
+  "req": {
+    "model": "claude-opus-4-5",
+    "max_tokens": 8096,
+    "system": [
+      { "type": "text", "text": "...", "cache_control": { "type": "ephemeral" } }
+    ],
+    "messages": [...],
+    "sysHash": "a1b2c3d4",
+    "toolsHash": "e5f6g7h8"
+  },
+  "res": {
+    "id": "msg_01XYZ",
+    "type": "message",
+    "role": "assistant",
+    "content": [...],
+    "model": "claude-opus-4-5",
+    "stop_reason": "end_turn",
+    "usage": { "input_tokens": 8420, "output_tokens": 312 }
+  },
+  "receivedAt": "2024-04-21T10:00:03.200Z"
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="req" type="object">
+  The request body forwarded to the Anthropic API.
+
+  <Expandable title="req properties">
+    <ResponseField name="model" type="string">Model identifier.</ResponseField>
+    <ResponseField name="max_tokens" type="number">Maximum tokens requested.</ResponseField>
+    <ResponseField name="system" type="object[]">System prompt blocks as sent to Anthropic.</ResponseField>
+    <ResponseField name="messages" type="object[]">Full conversation message array.</ResponseField>
+    <ResponseField name="sysHash" type="string">Hash of the system prompt core content.</ResponseField>
+    <ResponseField name="toolsHash" type="string">Hash of the tool definitions.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="res" type="object">
+  The full Anthropic API response object.
+</ResponseField>
+
+<ResponseField name="receivedAt" type="string | null">
+  ISO 8601 timestamp when the response was fully received. `null` for in-flight entries.
+</ResponseField>
+
+<Note>For in-flight requests (`elapsed === "?"`), the loaded req/res are discarded after the response is returned to prevent unbounded memory use. Retry the request once the entry has completed.</Note>
+
+---
+
+## GET /_api/tokens/:id
+
+Returns a detailed token breakdown for the entry's request without returning the full payload. The data is lazy-loaded on first access and cached on the entry.
+
+<ParamField path="id" type="string" required>
+  Entry ID from the `/_api/entries` list.
+</ParamField>
+
+<CodeGroup>
+
+```bash Request
+curl http://localhost:5577/_api/tokens/1713700000000-abc1
+```
+
+```json Response
+{
+  "system": 4200,
+  "tools": 1800,
+  "messages": 2420,
+  "total": 8420,
+  "contextBreakdown": {
+    "systemPct": 49.9,
+    "toolsPct": 21.4,
+    "messagesPct": 28.7,
+    "contextUsedPct": 4.2
+  },
+  "perMessage": [
+    { "role": "user", "tokens": 320 },
+    { "role": "assistant", "tokens": 180 }
+  ]
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="system" type="number">
+  Tokens used by the system prompt.
+</ResponseField>
+
+<ResponseField name="tools" type="number">
+  Tokens used by tool definitions.
+</ResponseField>
+
+<ResponseField name="messages" type="number">
+  Tokens used by the conversation messages.
+</ResponseField>
+
+<ResponseField name="total" type="number">
+  Total context tokens (system + tools + messages).
+</ResponseField>
+
+<ResponseField name="contextBreakdown" type="object">
+  Percentage breakdown of context usage.
+
+  <Expandable title="contextBreakdown properties">
+    <ResponseField name="systemPct" type="number">System prompt as percentage of total context.</ResponseField>
+    <ResponseField name="toolsPct" type="number">Tool definitions as percentage of total context.</ResponseField>
+    <ResponseField name="messagesPct" type="number">Messages as percentage of total context.</ResponseField>
+    <ResponseField name="contextUsedPct" type="number">Total context as percentage of the model's maximum context window.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="perMessage" type="object[] | null">
+  Per-message token counts, or `null` if not computed.
+</ResponseField>

@@ -1,0 +1,77 @@
+---
+title: "Corporate proxy and enterprise API gateway configuration"
+description: "Configure ccxray to route Anthropic API traffic through a corporate HTTPS proxy, a custom endpoint, or an enterprise gateway like Databricks."
+---
+
+Corporate networks often require outbound HTTPS traffic to pass through a gateway proxy. Node.js does not respect the standard `HTTPS_PROXY` environment variable for `https.request` calls by default, so ccxray implements its own HTTP CONNECT tunnel to handle this case.
+
+## Routing traffic through a corporate proxy
+
+Set `HTTPS_PROXY` (or its lowercase alias `https_proxy`) to the address of your proxy server:
+
+```bash
+HTTPS_PROXY=http://proxy.corp.example.com:3128 ccxray claude
+```
+
+ccxray opens a TCP connection to the proxy host, issues an HTTP CONNECT request to establish a tunnel to `api.anthropic.com:443`, and then performs a standard TLS handshake through that tunnel. From Anthropic's perspective, the connection arrives from your proxy's IP address.
+
+<Note>
+  The proxy URL must use the `http://` scheme — this refers to the protocol used to speak to the proxy itself, not to the upstream API. The tunnel it creates carries HTTPS traffic.
+</Note>
+
+The tunnel agent is initialized once at startup and reused for all outbound requests, so there is no per-request CONNECT overhead after the first connection.
+
+## Custom upstream endpoint
+
+If your organization routes Anthropic API calls through its own gateway, set `ANTHROPIC_BASE_URL` to that gateway's address:
+
+```bash
+ANTHROPIC_BASE_URL=https://gateway.corp.example.com/api/anthropic ccxray claude
+```
+
+ccxray parses the full URL including any base path. A path like `/api/anthropic` is prepended to every outbound request path, so Claude Code's `/v1/messages` becomes `/api/anthropic/v1/messages` at the gateway.
+
+<Warning>
+  Do not point `ANTHROPIC_BASE_URL` back at ccxray's own port. For example, setting it to `http://localhost:5577` when ccxray is running on port 5577 causes all forwarded requests to loop back into the proxy indefinitely. ccxray logs a warning if it detects this configuration at startup.
+</Warning>
+
+## Rewriting model names
+
+Some enterprise gateways require a vendor-specific prefix on model names (for example, `databricks-claude-opus-4` instead of `claude-opus-4`). Claude Code only accepts standard Anthropic model names, so you cannot set the prefix there.
+
+Use `CCXRAY_MODEL_PREFIX` to have ccxray prepend the prefix to every model name before forwarding:
+
+```bash
+CCXRAY_MODEL_PREFIX=databricks- ccxray claude
+```
+
+If the model name already starts with the prefix, ccxray does not apply it again.
+
+## Example: Databricks AI Gateway
+
+Databricks exposes Anthropic models through its model serving endpoints. The full setup requires a custom base URL, a model prefix, and optionally a corporate proxy.
+
+```bash
+export ANTHROPIC_BASE_URL=https://your-workspace.azuredatabricks.net/serving-endpoints/anthropic
+export CCXRAY_MODEL_PREFIX=databricks-
+export HTTPS_PROXY=http://proxy.corp.example.com:3128   # if required
+
+ccxray claude
+```
+
+With this configuration:
+
+1. ccxray connects to the corporate proxy via HTTP CONNECT.
+2. The proxy tunnels traffic to your Databricks workspace.
+3. Claude Code's request for `claude-opus-4` is rewritten to `databricks-claude-opus-4`.
+4. The request path is prefixed with `/serving-endpoints/anthropic`.
+
+The dashboard receives and displays all traffic as usual. Plan detection, cost tracking, and session titles all continue to work.
+
+<Accordion title="What if ANTHROPIC_BASE_URL and HTTPS_PROXY are both set?">
+  Both work independently. `ANTHROPIC_BASE_URL` changes the destination host and path. `HTTPS_PROXY` changes how ccxray establishes the TCP connection to that host. When both are set, traffic goes: ccxray → corporate proxy (CONNECT tunnel) → `ANTHROPIC_BASE_URL` host.
+</Accordion>
+
+<Accordion title="Does ccxray support proxy authentication?">
+  The current implementation sends a plain HTTP CONNECT request without `Proxy-Authorization` headers. If your proxy requires authentication, you may need to configure it at the network level (for example, using a local authenticating proxy like Squid or cntlm that handles credentials and forwards unauthenticated requests upstream).
+</Accordion>

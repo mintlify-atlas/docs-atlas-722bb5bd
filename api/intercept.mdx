@@ -1,0 +1,176 @@
+---
+title: 'Intercept API: pause, modify, and release requests'
+description: 'Toggle request interception per session, approve or modify paused requests before forwarding, reject them, and configure the auto-timeout window.'
+---
+
+When intercept mode is enabled for a session, ccxray holds each outgoing Anthropic request in a pending queue instead of forwarding it immediately. The intercept API gives you programmatic control over that queue: you can approve requests (optionally rewriting the body), reject them, toggle interception per session, and configure the auto-timeout that releases held requests automatically.
+
+<Note>Intercept state is per-session. Enabling intercept on one session does not affect others running through the same hub.</Note>
+
+---
+
+## POST /_api/intercept/toggle
+
+Toggles intercept mode on or off for a session. Each call flips the current state and returns the new value.
+
+### Request body
+
+<ParamField body="sessionId" type="string" required>
+  The session ID to toggle. Obtain session IDs from `/_api/entries` or the `/_events` SSE stream.
+</ParamField>
+
+<CodeGroup>
+
+```bash Request
+curl -X POST http://localhost:5577/_api/intercept/toggle \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"}'
+```
+
+```json Response (enabled)
+{
+  "sessionId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "enabled": true
+}
+```
+
+```json Response (disabled)
+{
+  "sessionId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "enabled": false
+}
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="sessionId" type="string" required>
+  The session ID that was toggled.
+</ResponseField>
+
+<ResponseField name="enabled" type="boolean" required>
+  The new intercept state for this session. `true` means subsequent requests from this session will be held for review.
+</ResponseField>
+
+---
+
+## POST /_api/intercept/:reqId/approve
+
+Approves a pending intercepted request and forwards it to the Anthropic API. You can optionally supply a modified request body; if omitted, the original body is forwarded unchanged.
+
+### Path parameters
+
+<ParamField path="reqId" type="string" required>
+  Request ID of the pending request. Pending request IDs appear in `/_events` SSE events with `_type: "pending_request"`.
+</ParamField>
+
+### Request body
+
+<ParamField body="body" type="object">
+  Modified Anthropic API request body to forward in place of the original. If this field is present, the modified body is used; if omitted (or if the request body is empty), the original body is forwarded.
+</ParamField>
+
+<CodeGroup>
+
+```bash Approve unchanged
+curl -X POST http://localhost:5577/_api/intercept/1713700000000-abc1/approve
+```
+
+```bash Approve with modified body
+curl -X POST http://localhost:5577/_api/intercept/1713700000000-abc1/approve \
+  -H "Content-Type: application/json" \
+  -d '{
+    "body": {
+      "model": "claude-opus-4-5",
+      "max_tokens": 4096,
+      "messages": [
+        { "role": "user", "content": "Modified prompt here" }
+      ]
+    }
+  }'
+```
+
+```json Response
+{ "ok": true }
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="ok" type="boolean" required>
+  Always `true` on success.
+</ResponseField>
+
+If the `reqId` is not found (already approved, rejected, or timed out), the endpoint returns `404`.
+
+---
+
+## POST /_api/intercept/:reqId/reject
+
+Rejects a pending intercepted request. The waiting Claude Code client receives a `499` response instead of an Anthropic API response.
+
+### Path parameters
+
+<ParamField path="reqId" type="string" required>
+  Request ID of the pending request.
+</ParamField>
+
+No request body is required.
+
+<CodeGroup>
+
+```bash Request
+curl -X POST http://localhost:5577/_api/intercept/1713700000000-abc1/reject
+```
+
+```json Response
+{ "ok": true }
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="ok" type="boolean" required>
+  Always `true` on success.
+</ResponseField>
+
+<Warning>
+Rejecting a request sends HTTP `499` to the Claude Code client with the body `{"error":"request_rejected","message":"Request rejected by dashboard"}`. Claude Code may surface this as an error or retry depending on its internal error handling. Use rejection sparingly; prefer approval with a modified body if you want to redirect the request.
+</Warning>
+
+---
+
+## POST /_api/intercept/timeout
+
+Sets the number of seconds ccxray will hold a pending request before auto-approving it with the original body. The value is clamped to the range 30–180 seconds.
+
+### Request body
+
+<ParamField body="timeout" type="number" required>
+  Auto-timeout in seconds. Clamped to the range `[30, 180]`. Default is `120`.
+</ParamField>
+
+<CodeGroup>
+
+```bash Request
+curl -X POST http://localhost:5577/_api/intercept/timeout \
+  -H "Content-Type: application/json" \
+  -d '{"timeout": 60}'
+```
+
+```json Response
+{ "timeout": 60 }
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="timeout" type="number" required>
+  The effective timeout value after clamping. Use this to confirm the applied value.
+</ResponseField>
+
+<Tip>The current timeout is broadcast to all SSE clients as an `intercept_timeout` event whenever it changes, and is also sent to newly connected SSE clients as part of the initial state snapshot.</Tip>

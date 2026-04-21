@@ -1,0 +1,93 @@
+---
+title: "ccxray environment variable reference and defaults"
+description: "All environment variables accepted by ccxray, covering proxy port, authentication, storage paths, plan detection, and corporate proxy routing."
+---
+
+ccxray reads configuration from environment variables at startup. No config file is required. Variables marked as having no default are simply unset in a standard install; the feature they control is either disabled or auto-detected.
+
+## Proxy behavior
+
+| Variable | Default | Description |
+|---|---|---|
+| `PROXY_PORT` | `5577` | Port for the proxy and dashboard. Overridden by `--port` at the CLI level. |
+| `BROWSER` | — | Set to `none` to disable automatic browser launch on startup. |
+| `ANTHROPIC_BASE_URL` | — | Custom upstream endpoint. Replaces `https://api.anthropic.com`. See [custom upstream](#custom-upstream-endpoint) below. |
+
+### Custom upstream endpoint
+
+`ANTHROPIC_BASE_URL` redirects all outbound API traffic to a different host. ccxray parses the full URL including any base path, so URLs like `https://gateway.example.com/anthropic/v1` work without extra configuration.
+
+```bash
+ANTHROPIC_BASE_URL=https://gateway.example.com/anthropic/v1 ccxray claude
+```
+
+<Warning>
+  Do not point `ANTHROPIC_BASE_URL` back at ccxray's own port. Setting it to `http://localhost:5577` (the default port) creates an infinite request loop. ccxray logs a warning if it detects this at startup.
+</Warning>
+
+`ANTHROPIC_TEST_HOST`, `ANTHROPIC_TEST_PORT`, and `ANTHROPIC_TEST_PROTOCOL` are test/CI overrides that take precedence over `ANTHROPIC_BASE_URL` when set. These are not intended for production use.
+
+---
+
+## Authentication
+
+| Variable | Default | Description |
+|---|---|---|
+| `AUTH_TOKEN` | _(none)_ | When set, all requests to the proxy and dashboard must include this token. Disabled when unset. |
+
+When `AUTH_TOKEN` is set, clients must authenticate using one of:
+
+- HTTP header: `Authorization: Bearer <token>`
+- Query parameter: `?token=<token>`
+
+This applies to the dashboard, SSE stream, and all API endpoints. The proxy still uses the client's own Anthropic API key for forwarded requests — `AUTH_TOKEN` is purely for access control to the ccxray instance itself.
+
+---
+
+## Storage
+
+| Variable | Default | Description |
+|---|---|---|
+| `CCXRAY_HOME` | `~/.ccxray` | Base directory for the hub lockfile (`hub.json`), hub process log (`hub.log`), and request/response logs (`logs/`). |
+| `CCXRAY_MAX_ENTRIES` | `5000` | Maximum number of entries kept in memory. When exceeded, the oldest entries are evicted. Disk logs are not affected. |
+
+Logs are stored as `{timestamp}_req.json` and `{timestamp}_res.json` pairs inside `$CCXRAY_HOME/logs/`. If you previously used ccxray v1.0, logs that were stored relative to the package directory are automatically migrated to `~/.ccxray/logs/` on first run.
+
+---
+
+## Plan detection
+
+| Variable | Default | Description |
+|---|---|---|
+| `CCXRAY_PLAN` | _(auto)_ | Overrides plan auto-detection. Accepted values: `pro`, `max5x`, `max20x`, `api-key`. |
+
+ccxray auto-detects your Anthropic subscription plan by reading `cache_creation` usage fields in API responses. The detected plan affects ROI calculations, quota display, and cache expiry alert lead times. Use `CCXRAY_PLAN` if auto-detection produces an incorrect result.
+
+```bash
+CCXRAY_PLAN=max5x ccxray claude
+```
+
+---
+
+## Advanced
+
+| Variable | Default | Description |
+|---|---|---|
+| `CCXRAY_DISABLE_TITLES` | _(unset)_ | Set to `1` to disable session title extraction. Sessions fall back to their short hash identifier. |
+| `CCXRAY_MODEL_PREFIX` | _(unset)_ | Prepends a string to the model name in every forwarded request. Useful when the upstream requires a vendor-prefixed model name. |
+| `HTTPS_PROXY` / `https_proxy` | _(unset)_ | Routes outbound HTTPS traffic through a corporate proxy via HTTP CONNECT tunnel. See [corporate proxy](/configuration/corporate-proxy) for details. |
+
+### Model name prefix rewriting
+
+`CCXRAY_MODEL_PREFIX` is applied before each request is forwarded upstream. If the model name already starts with the prefix, it is not applied again.
+
+```bash
+# Claude Code sends "claude-opus-4"; ccxray forwards "databricks-claude-opus-4"
+CCXRAY_MODEL_PREFIX=databricks- ccxray claude
+```
+
+This is most useful for enterprise API gateways that require a vendor-specific prefix while Claude Code only accepts standard Anthropic model names.
+
+<Tip>
+  If you need both a model prefix and a custom endpoint, combine `CCXRAY_MODEL_PREFIX` with `ANTHROPIC_BASE_URL`. See the [corporate proxy page](/configuration/corporate-proxy) for a worked Databricks example.
+</Tip>

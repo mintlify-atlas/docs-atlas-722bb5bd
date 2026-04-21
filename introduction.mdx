@@ -1,0 +1,43 @@
+---
+title: "What is ccxray? Transparent proxy for Claude Code sessions"
+description: "ccxray is a zero-config HTTP proxy that records every Claude Code API call, with a live dashboard to inspect costs, system prompts, and agent behavior."
+---
+
+Claude Code is a black box. You send a prompt, your terminal thinks for 30 seconds, and you get an answer — but you can't see what system prompts were sent, how much each tool call cost, what's consuming your 200K token context window, or why the agent made the decisions it did. ccxray makes it a glass box: a transparent proxy that sits between Claude Code and the Anthropic API, recording every request and response, then surfacing it all in a live dashboard on the same port.
+
+## What problem it solves
+
+When you run Claude Code, every turn in the conversation is an HTTP request to `api.anthropic.com`. Those requests carry a full system prompt (which changes between Claude Code versions), a complete conversation history, tool definitions, and metadata that identifies your session. The response streams back as server-sent events. None of this is visible by default.
+
+ccxray intercepts those requests transparently — your API key passes through untouched, latency is negligible, and Claude Code doesn't know a proxy is in the way. Everything is captured to disk as JSON and shown in the dashboard the moment it arrives.
+
+## Key capabilities
+
+- **Timeline view** — Every turn renders as a five-line card: cost on line one, cache warmth with inter-turn gap timing to catch cache misses, tool-fail risk, `hit:0%` red warnings, and tool calls surfaced above the title. Scan a whole session's health without expanding a single card.
+- **Usage and cost tracking** — Per-turn token breakdown (input, output, cache-read, cache-create), cost in USD, session heatmap, burn rate, and an ROI calculator. Plan detection reads Anthropic's `cache_creation` usage fields to auto-detect Pro vs Max 5x vs Max 20x.
+- **System prompt tracking** — Automatic version detection with a unified diff viewer across 12 recognized Claude agent types: Orchestrator, General Purpose, Plan, Explore, Web Search, Codex Rescue, Claude Code Guide, Summarizer, Title Generator, Name Generator, Translator, and SDK Agent.
+- **Request intercept** — Pause any API call before it reaches Anthropic. Inspect the full request, edit the model, messages, system prompt, or tools, then approve or reject it from the dashboard.
+- **Multi-project hub** — Run `ccxray claude` in multiple terminals and all sessions share a single proxy and dashboard automatically. No configuration required.
+- **Keyboard-first navigation** — Drive the entire dashboard with arrow keys. Every screen shows a context-sensitive hint bar. Press `?` for the full cheatsheet. Navigate from projects to sessions to turns to individual diff hunks without touching the mouse.
+- **Plan detection** — Auto-detects your Anthropic subscription by reading `cache_creation` usage fields. Topbar shows `Plan: Max 5x · TTL 1h (auto)`. Override with `CCXRAY_PLAN` if needed.
+- **Credential scanning** — Automatically flags entries where the request or response contains API keys, tokens, or other secrets. Flagged turns show an `⚠ cred` badge.
+- **Taint markers** — Labels every tool call with its data source: `[network]` for web/HTTP tools, `[local:sensitive]` for reads from paths like `~/.ssh/` or `.env`, and `[local]` for ordinary file or shell access. Helps identify which turns introduced untrusted external content.
+
+## Requirements
+
+ccxray requires Node.js 18 or later. No API keys, no config files, and no build steps are needed.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get ccxray running in under a minute with a single command
+  </Card>
+  <Card title="How it works" icon="diagram-project" href="/how-it-works">
+    Understand the proxy architecture, hub mode, and data flow
+  </Card>
+  <Card title="Dashboard features" icon="gauge" href="/dashboard/timeline">
+    Timeline, cost analytics, system prompt tracker, and request interceptor
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/configuration/cli-flags">
+    CLI flags, environment variables, and multi-project hub setup
+  </Card>
+</CardGroup>

@@ -1,0 +1,145 @@
+---
+title: "Usage analytics, cost tracking, and ROI calculator"
+description: "Track token spend, burn rate, and subscription ROI with ccxray's auto-detected plan, session activity heatmap, and live 5-hour quota panel."
+---
+
+The Usage tab surfaces every token and dollar spent across your Claude Code sessions. It combines a live 5-hour rate-limit window, an ROI calculator, and a GitHub-style activity heatmap — all driven by ccxray's auto-detected subscription plan so the numbers are correct without any manual configuration.
+
+## Plan detection
+
+ccxray reads the `cache_creation` fields in Anthropic's API responses to infer your subscription tier automatically:
+
+| Plan | Detection signal |
+|---|---|
+| **Max (5x or 20x)** | `ephemeral_1h_input_tokens` present in cache_creation |
+| **Pro** | `ephemeral_5m_input_tokens` only (no 1h tokens) |
+| **API key** | Direct API calls, no subscription quota |
+
+<Note>
+Max 5x and Max 20x both use a 1-hour cache TTL, so ccxray cannot distinguish between them from cache data alone. Both are reported as `max5x` by the auto-detector. Use `CCXRAY_PLAN=max20x` to override if you have the Max 20x plan. Rate-limit header data (`anthropic-ratelimit-tokens-limit`) collected in `~/.ccxray/ratelimit-samples.jsonl` will be used for future plan calibration.
+</Note>
+
+Once detected, the topbar shows the current plan and cache TTL:
+
+```
+Plan: Max 5x · TTL 1h (auto)
+```
+
+This detection was verified against 464 real response logs with 100% correct signal.
+
+## Overriding plan detection
+
+If auto-detection gets the plan wrong, set the `CCXRAY_PLAN` environment variable before starting ccxray:
+
+```bash
+CCXRAY_PLAN=max5x npx ccxray claude
+```
+
+| Value | Plan |
+|---|---|
+| `pro` | Claude Pro ($20/mo) |
+| `max5x` | Claude Max 5x ($100/mo) |
+| `max20x` | Claude Max 20x ($200/mo) |
+| `api-key` | Direct API key (no subscription quota) |
+
+<Info>
+The plan affects cache TTL displayed on session cards, the lead time for browser cache-expiry notifications (5 minutes for Max, 60 seconds for Pro/API key), and the ROI calculation base price in the plan-fit panel.
+</Info>
+
+## Active 5-hour window
+
+The top card on the Usage page shows the current rate-limit window status in real time.
+
+**Token gauge** — percentage of the 5-hour token quota consumed, with color thresholds: green below 60%, yellow 60–85%, red above 85%. The quota limit is read from live `anthropic-ratelimit-*` response headers.
+
+**Time gauge** — percentage of the 5-hour window elapsed, shown alongside remaining time.
+
+**Pace ratio** — if token consumption is running ahead of time consumption, a status indicator warns you:
+
+| Pace ratio | Status |
+|---|---|
+| > 1.3× | Burning faster than time (red) |
+| 1.1–1.3× | Slightly fast (yellow) |
+| < 0.7× with > 20% elapsed | Quota comfortable (green) |
+| Otherwise | Rate normal (green) |
+
+**Burn rate** — tokens per minute and cost per hour, computed from the active window. A projection shows where the 5-hour window will land at the current burn rate:
+
+```
+1,240 tok/min   $0.92/hr   proj 372k ($3.68)   $1.24 equiv.
+```
+
+When no active window exists, the card shows how long ago the last window ended along with its token and cost summary.
+
+## ROI and plan fit
+
+The ROI card compares your equivalent API cost (based on token volumes) to the price of your subscription plan:
+
+```
+Equiv. API cost this month    Monthly ROI    Saved
+$187.40                       1.9×           $87
+```
+
+A built-in plan-fit dropdown lets you compare ROI across plans without changing your actual subscription:
+
+| Dropdown option | Monthly price |
+|---|---|
+| Pro $20/mo | $20 |
+| Max 5x $100/mo | $100 |
+| Max 20x $200/mo | $200 |
+
+Your selection is saved in `localStorage` and persists across sessions. The auto-detected plan sets the default.
+
+<Note>
+The "Equiv. API cost" figure is what the same token volume would cost at pay-as-you-go API rates — it is not your actual subscription charge. Values greater than your plan price indicate the subscription is paying for itself.
+</Note>
+
+## Session heatmap
+
+The bottom section of the Usage page renders a GitHub-style contribution heatmap showing the last 26 weeks (approximately 6 months) of activity. Two metrics are available:
+
+- **Sessions** — number of distinct Claude Code sessions per day
+- **Tokens** — total tokens consumed per day
+
+Click either metric label to switch views. The colour scale is computed from percentiles of your own usage data (p17/p33/p50/p67/p83 of non-zero days), so the gradient always uses the full colour range regardless of your absolute usage level.
+
+The grid is aligned to Sunday. Month labels appear above the first week of each new month. Weekend cells with no usage are rendered at reduced opacity to keep the grid scannable.
+
+## Per-turn token breakdown
+
+Selecting any turn in the main dashboard and opening the **Tokens** section shows the full per-turn breakdown:
+
+| Field | Description |
+|---|---|
+| `input_tokens` | Prompt tokens that were not cached |
+| `output_tokens` | Generated tokens |
+| `cache_read_input_tokens` | Tokens read from Anthropic's prompt cache |
+| `cache_creation_input_tokens` | Tokens written to the prompt cache this turn |
+| Cost | USD equivalent at current model rates |
+
+Cache read tokens are significantly cheaper than input tokens, so turns with high `cache:N%` in the turn card are your most efficient turns.
+
+## Token quota panel
+
+The quota panel surfaces live rate-limit data from `anthropic-ratelimit-*` response headers. When headers are present, it shows the current limit, remaining tokens, and reset timestamp for both request-level and token-level limits.
+
+ccxray appends these headers to `~/.ccxray/ratelimit-samples.jsonl` (deduplicated per model) for long-term quota calibration. Analyse the samples with:
+
+```bash
+node scripts/analyze-ratelimit-samples.mjs
+```
+
+## Environment variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `CCXRAY_PLAN` | _(auto)_ | Override plan detection: `pro`, `max5x`, `max20x`, `api-key` |
+
+<CardGroup cols={2}>
+  <Card title="Session timeline" href="/dashboard/timeline">
+    Inspect turn cards, cache warmth, and context window fill across sessions
+  </Card>
+  <Card title="System prompt tracking" href="/dashboard/system-prompts">
+    Browse versioned system prompts and compare changes with the diff viewer
+  </Card>
+</CardGroup>
